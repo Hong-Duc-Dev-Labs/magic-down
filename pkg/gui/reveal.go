@@ -125,6 +125,10 @@ func (a *App) revealTaskInFileManager(task *engine.Task) {
 	if task == nil {
 		return
 	}
+	if a.revealTaskFn != nil {
+		a.revealTaskFn(task)
+		return
+	}
 	latest := task
 	if a.engine != nil && task.ID != "" {
 		if fresh, err := a.engine.GetTask(task.ID); err == nil && fresh != nil {

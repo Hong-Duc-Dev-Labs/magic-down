@@ -21,6 +21,19 @@ import (
 //go:embed icon.png
 var appIconPNG []byte
 
+type mygoToastWindow struct {
+	win *mygo.Window
+}
+
+func (t *mygoToastWindow) SetBounds(r gui.ToastRect) {
+	t.win.SetBounds(mygo.Rectangle{X: r.X, Y: r.Y, Width: r.Width, Height: r.Height})
+}
+func (t *mygoToastWindow) ShowInactive()      { t.win.ShowInactive() }
+func (t *mygoToastWindow) Hide()              { t.win.Hide() }
+func (t *mygoToastWindow) IsVisible() bool    { return t.win.IsVisible() }
+func (t *mygoToastWindow) Invalidate()        { t.win.Invalidate() }
+func (t *mygoToastWindow) Update(fn func())   { t.win.Update(fn) }
+
 func main() {
 	// Support running as Chrome/Edge Native Messaging host via subcommand:
 	//   magicdown.exe host [--port 28888]
@@ -123,6 +136,43 @@ func main() {
 		w.OnClose(func(e *mygo.CloseEvent) {
 			if appUI.HandleCloseRequest() {
 				e.PreventDefault()
+			}
+		})
+
+		toastWin := mygo.NewWindow(mygo.WindowOptions{
+			Title:           "MagicDown",
+			Width:           gui.ToastDefaultWidth,
+			Height:          gui.ToastDefaultHeight,
+			Hidden:          true,
+			Frameless:       true,
+			Panel:           true,
+			AlwaysOnTop:     true,
+			SkipTaskbar:     true,
+			DisableResize:   true,
+			DisableMinimize: true,
+			DisableMaximize: true,
+			CornerRadius:    12,
+			Content:         ui.View(appUI.ToastView),
+		})
+		_ = toastWin.SetIcon(appIconPNG)
+		toastWin.OnClose(func(e *mygo.CloseEvent) {
+			if !appUI.IsQuitting() {
+				e.PreventDefault()
+				appUI.DismissToast()
+			}
+		})
+		appUI.SetToastWindowController(&mygoToastWindow{win: toastWin})
+		appUI.SetToastWorkAreaProvider(func() gui.ToastRect {
+			disp := mygo.Screen.DisplayNearestPoint(mygo.Screen.CursorScreenPoint())
+			wa := disp.WorkArea
+			if wa.Width <= 0 || wa.Height <= 0 {
+				wa = mygo.Screen.PrimaryDisplay().WorkArea
+			}
+			return gui.ToastRect{
+				X:      wa.X,
+				Y:      wa.Y,
+				Width:  wa.Width,
+				Height: wa.Height,
 			}
 		})
 

@@ -104,9 +104,10 @@ type App struct {
 	browserConnStates     map[string]nativemessaging.ExtensionConnectionState
 	troubleshootBrowserID string
 	installGuideBrowserID string
-	openStoreURLFn        func(nativemessaging.BrowserInfo, string) error
-	openExtensionsPageFn  func(nativemessaging.BrowserInfo) error
-	openURLFn             func(string) error
+	openStoreURLFn       func(nativemessaging.BrowserInfo, string) error
+	openExtensionsPageFn func(nativemessaging.BrowserInfo) error
+	openURLFn            func(string) error
+	revealTaskFn         func(*engine.Task)
 	extensionDir          string
 
 	darkMode            bool
@@ -119,6 +120,7 @@ type App struct {
 	pendingDeleteName   string
 
 	// Refresh Download Address state
+	refreshCapturing          atomic.Bool
 	refreshTargetTaskID       string
 	refreshTargetFilename     string
 	refreshTargetOriginalHost string
@@ -136,6 +138,15 @@ type App struct {
 	// Duplicate Download Detection modal state
 	pendingDuplicateTask *engine.Task
 	pendingDuplicateReq  *engine.AddTaskRequest
+
+	// Bottom-right download notification toast popup state
+	toastWinMu      sync.RWMutex
+	toastCtrl       ToastWindowController
+	toastWorkAreaFn func() ToastRect
+	toastKind       toastKind
+	toastDupTask    *engine.Task
+	toastDupReq     *engine.AddTaskRequest
+	toastIncoming   *toastIncomingState
 
 	// Task Details, Live Segment Visualizer & Checksum modal state
 	detailsTaskID        string
@@ -375,6 +386,7 @@ func (a *App) SetLanguage(lang i18n.Lang) {
 		a.onLanguageChange(norm)
 	}
 	a.invalidateUI()
+	a.invalidateToast()
 }
 
 func (a *App) refreshNativeStatus() {
@@ -593,9 +605,11 @@ func (a *App) FrameScheduleMode() FrameScheduleMode {
 	return FrameScheduleIdle
 }
 
-// EnqueueIncomingDownload queues a download received over IPC so the UI opens
-// the Download Info Dialog on the next frame, waking and raising the window to
-// the foreground whether it is hidden in tray, minimized, or behind another app.
+// EnqueueIncomingDownload queues a download received over IPC.
+// When a bottom-right toast window is attached (normal desktop mode), incoming
+// downloads and duplicate prompts appear in the compact bottom-right popup
+// without waking or restoring the main application window.
+// Only explicit Refresh Download Address captures wake the main window.
 // Concurrent near-simultaneous arrivals for the same URL are deduplicated.
 func (a *App) EnqueueIncomingDownload(req ipc.AddDownloadRequest) {
 	a.pendingMu.Lock()
@@ -614,10 +628,23 @@ func (a *App) EnqueueIncomingDownload(req ipc.AddDownloadRequest) {
 	}
 	a.pendingMu.Unlock()
 	a.cancelPowerCountdown()
-	a.BringToForeground()
+	if a.isRefreshingAddress() {
+		a.BringToForeground()
+		return
+	}
+	if a.toastController() != nil {
+		a.dispatchToastAction(func(ctrl ToastWindowController) {
+			a.showNextToastOnUIThread(ctrl)
+		})
+		return
+	}
+	a.invalidateUI()
 }
 
 func (a *App) popPendingIncoming() {
+	if a.toastController() != nil && !a.isRefreshingAddress() {
+		return
+	}
 	if a.showAddModal || a.showRefreshModal || a.showBatchModal || a.detailsTaskID != "" || a.pendingDeleteTaskID != "" || a.pendingDuplicateTask != nil {
 		return
 	}
@@ -638,52 +665,8 @@ func (a *App) popPendingIncoming() {
 }
 
 func (a *App) openIncomingDownloadDialog(req ipc.AddDownloadRequest) {
-	cfg := a.engine.Config()
-	rawURL := strings.TrimSpace(req.URL)
-	audioURL := strings.TrimSpace(req.AudioURL)
-	estimatedSize := req.TotalBytes
-	var parsedPlan *engine.DownloadPlan
-	if len(req.Plan) > 0 {
-		if parsed, err := engine.ParseDownloadPlan(req.Plan, req.URL); err == nil {
-			parsedPlan = parsed
-			if estimatedSize <= 0 {
-				estimatedSize = parsed.KnownSize()
-			}
-		}
-	}
+	rawURL, audioURL, filename, cat, saveDir, segs, estimatedSize, parsedPlan, candidateSavePath := a.resolveIncomingRequest(req)
 
-	filename := strings.TrimSpace(req.Filename)
-	if filename == "" {
-		filename = engine.ExtractFilename(rawURL, nil)
-		if audioURL != "" {
-			filename = engine.ReplaceExtension(filename, "mp4")
-		}
-	}
-
-	cat := req.Category
-	if cat == "" {
-		if audioURL != "" {
-			cat = engine.CategoryVideo
-		} else {
-			cat = engine.CategoryForFilename(filename, rawURL)
-		}
-	}
-	saveDir := strings.TrimSpace(req.SaveDir)
-	if saveDir == "" {
-		saveDir = engine.ResolveSaveDir(cfg.DownloadDir, cat, cfg.AutoCategorize)
-	}
-	segs := req.NumSegments
-	if segs != 4 && segs != 8 && segs != 16 {
-		segs = cfg.DefaultSegments
-		if segs != 4 && segs != 8 && segs != 16 {
-			segs = 8
-		}
-	}
-
-	candidateSavePath := ""
-	if filename != "" {
-		candidateSavePath = filepath.Join(saveDir, engine.SanitizeFilename(filename))
-	}
 	if dup := a.engine.FindDuplicate(rawURL, candidateSavePath); dup != nil {
 		autoStart := req.AutoStart || !req.StartPaused
 		a.openDuplicateModal(dup, engine.AddTaskRequest{
@@ -706,7 +689,6 @@ func (a *App) openIncomingDownloadDialog(req ipc.AddDownloadRequest) {
 			AutoStart:     autoStart,
 			StartPaused:   !autoStart,
 		})
-		a.BringToForeground()
 		return
 	}
 
@@ -737,7 +719,6 @@ func (a *App) openIncomingDownloadDialog(req ipc.AddDownloadRequest) {
 	a.showSettingsModal = false
 	a.showOnboardingModal = false
 	a.showAddModal = true
-	a.BringToForeground()
 }
 
 // SetWindowController attaches the native MyGo window controller for custom title bar buttons.
@@ -1992,9 +1973,11 @@ func (a *App) renderSettingsGeneralTab(c *ui.Context, pal Palette) {
 			ui.Row(c).Gap(8).Children(func() {
 				if segmentOption(c, pal, i18n.T("settings.dark"), a.darkMode) {
 					a.darkMode = true
+					a.invalidateToast()
 				}
 				if segmentOption(c, pal, i18n.T("settings.light"), !a.darkMode) {
 					a.darkMode = false
+					a.invalidateToast()
 				}
 			})
 		})
@@ -3223,6 +3206,7 @@ func (a *App) startBrowserRefreshCapture() {
 	a.refreshTargetTaskID = task.ID
 	a.refreshTargetFilename = name
 	a.refreshTargetOriginalHost = extractHost(task.URL)
+	a.refreshCapturing.Store(true)
 	a.showRefreshModal = false
 	a.statusMessage = i18n.Tf("msg.refresh_waiting", name)
 
@@ -3234,9 +3218,14 @@ func (a *App) startBrowserRefreshCapture() {
 }
 
 func (a *App) cancelRefreshCapture() {
+	a.refreshCapturing.Store(false)
 	a.refreshTargetTaskID = ""
 	a.refreshTargetFilename = ""
 	a.refreshTargetOriginalHost = ""
+}
+
+func (a *App) isRefreshingAddress() bool {
+	return a.refreshCapturing.Load()
 }
 
 func (a *App) handleCapturedRefreshRequest(req ipc.AddDownloadRequest) {

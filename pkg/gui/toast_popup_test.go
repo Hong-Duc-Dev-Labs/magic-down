@@ -1,0 +1,503 @@
+package gui
+
+import (
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/egoist/mygo/ui"
+
+	"magicdown/pkg/engine"
+	"magicdown/pkg/i18n"
+	"magicdown/pkg/ipc"
+)
+
+type mockToastWindowController struct {
+	mu           sync.Mutex
+	bounds       ToastRect
+	setBoundsCnt int
+	showInactive int
+	hidden       int
+	invalidated  int
+	visible      bool
+}
+
+func (m *mockToastWindowController) SetBounds(r ToastRect) {
+	m.mu.Lock()
+	m.bounds = r
+	m.setBoundsCnt++
+	m.mu.Unlock()
+}
+func (m *mockToastWindowController) ShowInactive() {
+	m.mu.Lock()
+	m.visible = true
+	m.showInactive++
+	m.mu.Unlock()
+}
+func (m *mockToastWindowController) Hide() {
+	m.mu.Lock()
+	m.visible = false
+	m.hidden++
+	m.mu.Unlock()
+}
+func (m *mockToastWindowController) IsVisible() bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.visible
+}
+func (m *mockToastWindowController) Invalidate() {
+	m.mu.Lock()
+	m.invalidated++
+	m.mu.Unlock()
+}
+
+type mockDispatchToastController struct {
+	mu           sync.Mutex
+	bounds       ToastRect
+	updateCalls  atomic.Int32
+	showInactive atomic.Int32
+	hidden       atomic.Int32
+	invalidated  atomic.Int32
+	visible      atomic.Bool
+	queue        []func()
+}
+
+func (m *mockDispatchToastController) SetBounds(r ToastRect) {
+	m.mu.Lock()
+	m.bounds = r
+	m.mu.Unlock()
+}
+func (m *mockDispatchToastController) ShowInactive() {
+	m.visible.Store(true)
+	m.showInactive.Add(1)
+}
+func (m *mockDispatchToastController) Hide() {
+	m.visible.Store(false)
+	m.hidden.Add(1)
+}
+func (m *mockDispatchToastController) IsVisible() bool { return m.visible.Load() }
+func (m *mockDispatchToastController) Invalidate()     { m.invalidated.Add(1) }
+func (m *mockDispatchToastController) Update(fn func()) {
+	m.updateCalls.Add(1)
+	m.mu.Lock()
+	m.queue = append(m.queue, fn)
+	m.mu.Unlock()
+}
+func (m *mockDispatchToastController) drainOnUIThread() {
+	for {
+		m.mu.Lock()
+		if len(m.queue) == 0 {
+			m.mu.Unlock()
+			return
+		}
+		items := m.queue
+		m.queue = nil
+		m.mu.Unlock()
+		for _, fn := range items {
+			fn()
+		}
+	}
+}
+
+func TestComputeBottomRightBounds(t *testing.T) {
+	tests := []struct {
+		name     string
+		workArea ToastRect
+		w, h, m  int
+		want     ToastRect
+	}{
+		{
+			name:     "standard 1080p with bottom taskbar",
+			workArea: ToastRect{X: 0, Y: 0, Width: 1920, Height: 1040},
+			w:        520, h: 200, m: 16,
+			want: ToastRect{X: 1384, Y: 824, Width: 520, Height: 200},
+		},
+		{
+			name:     "secondary monitor with positive offset",
+			workArea: ToastRect{X: 1920, Y: 40, Width: 1440, Height: 820},
+			w:        460, h: 286, m: 16,
+			want: ToastRect{X: 2884, Y: 558, Width: 460, Height: 286},
+		},
+		{
+			name:     "left-of-primary monitor with negative X",
+			workArea: ToastRect{X: -1280, Y: 0, Width: 1280, Height: 680},
+			w:        520, h: 200, m: 16,
+			want: ToastRect{X: -536, Y: 464, Width: 520, Height: 200},
+		},
+		{
+			name:     "small high-DPI work area clamps popup inside bounds",
+			workArea: ToastRect{X: 0, Y: 0, Width: 480, Height: 240},
+			w:        520, h: 300, m: 16,
+			want: ToastRect{X: 16, Y: 16, Width: 448, Height: 208},
+		},
+		{
+			name:     "empty work area uses safe fallback",
+			workArea: ToastRect{},
+			w:        520, h: 200, m: 16,
+			want: ToastRect{X: 744, Y: 504, Width: 520, Height: 200},
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got := computeBottomRightBounds(tc.workArea, tc.w, tc.h, tc.m)
+			if got != tc.want {
+				t.Fatalf("computeBottomRightBounds(%+v, %d, %d, %d) = %+v, want %+v",
+					tc.workArea, tc.w, tc.h, tc.m, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestDuplicateIncomingDownloadShowsToastWithoutWakingMainWindow(t *testing.T) {
+	tempDir := t.TempDir()
+	eng, err := engine.NewEngine(engine.Config{
+		MaxConcurrentDownloads: 2,
+		DefaultSegments:        4,
+		DownloadDir:            tempDir,
+		StateFilePath:          filepath.Join(tempDir, "state.json"),
+		OnboardingCompleted:    true,
+	})
+	if err != nil {
+		t.Fatalf("NewEngine failed: %v", err)
+	}
+	defer eng.Close()
+
+	app := NewApp(eng, nil)
+	mainWin := &mockWindowController{hwnd: 0xBEEF, visible: true}
+	toastWin := &mockToastWindowController{}
+	app.SetWindowController(mainWin)
+	app.SetToastWindowController(toastWin)
+	app.SetToastWorkAreaProvider(func() ToastRect {
+		return ToastRect{X: 0, Y: 0, Width: 1920, Height: 1040}
+	})
+	var fgCalls int
+	app.bringToForegroundFn = func(uintptr) bool {
+		fgCalls++
+		return true
+	}
+	var revealedPath string
+	app.revealTaskFn = func(task *engine.Task) {
+		revealedPath = task.SavePath
+	}
+
+	// Seed a genuinely completed download on disk via local test HTTP server.
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/pdf")
+		_, _ = w.Write([]byte("pdf-bytes"))
+	}))
+	defer srv.Close()
+
+	completedTask, err := eng.AddTask(engine.AddTaskRequest{
+		URL:       srv.URL + "/files/report.pdf?token=old",
+		Filename:  "report.pdf",
+		SaveDir:   tempDir,
+		AutoStart: true,
+	})
+	if err != nil {
+		t.Fatalf("AddTask failed: %v", err)
+	}
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		if fresh, err := eng.GetTask(completedTask.ID); err == nil && fresh.Status == engine.StatusCompleted {
+			completedTask = fresh
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	if completedTask.Status != engine.StatusCompleted {
+		t.Fatalf("expected seeded task to complete, got status=%s", completedTask.Status)
+	}
+
+	// Hide main window to tray.
+	app.HideToTray()
+	if !app.IsInTray() || mainWin.visible {
+		t.Fatalf("expected main window hidden in tray")
+	}
+
+	// Trigger duplicate incoming download from browser extension.
+	app.EnqueueIncomingDownload(ipc.AddDownloadRequest{
+		URL:         srv.URL + "/files/report.pdf?token=new",
+		Filename:    "report.pdf",
+		SaveDir:     tempDir,
+		StartPaused: true,
+	})
+
+	// Main window MUST stay in tray and never be brought to foreground.
+	if !app.IsInTray() || mainWin.shown != 0 || mainWin.restored != 0 || mainWin.focused != 0 || fgCalls != 0 {
+		t.Fatalf("expected main window to stay hidden, got inTray=%v shown=%d restored=%d focused=%d fg=%d",
+			app.IsInTray(), mainWin.shown, mainWin.restored, mainWin.focused, fgCalls)
+	}
+	if !toastWin.IsVisible() || toastWin.showInactive != 1 || app.toastKind != toastKindDuplicate {
+		t.Fatalf("expected duplicate toast shown via ShowInactive, visible=%v showInactive=%d kind=%v",
+			toastWin.IsVisible(), toastWin.showInactive, app.toastKind)
+	}
+	wantBounds := ToastRect{X: 1920 - toastDuplicateWidth - ToastMargin, Y: 1040 - toastDuplicateHeight - ToastMargin, Width: toastDuplicateWidth, Height: toastDuplicateHeight}
+	if toastWin.bounds != wantBounds {
+		t.Fatalf("toast bounds = %+v, want %+v", toastWin.bounds, wantBounds)
+	}
+
+	// Render duplicate toast in Dark/Light and EN/VI modes without error.
+	prevLang := i18n.CurrentLang()
+	defer i18n.SetLang(prevLang)
+	for _, lang := range []i18n.Lang{i18n.LangVI, i18n.LangEN} {
+		i18n.SetLang(lang)
+		for _, dark := range []bool{true, false} {
+			app.darkMode = dark
+			tester := ui.NewTester(app.ToastView, toastWin.bounds.Width, toastWin.bounds.Height)
+			tester.SetScale(1)
+			tester.Frame()
+		}
+	}
+
+	// Action 1: Open Existing File on completed task -> reveals file, closes toast, does NOT wake main window.
+	app.resolveToastDuplicateFocusOrOpen()
+	if toastWin.IsVisible() || app.toastKind != toastKindNone {
+		t.Fatalf("expected toast hidden after Open Existing File")
+	}
+	if revealedPath != completedTask.SavePath {
+		t.Fatalf("expected revealFileFn(%q), got %q", completedTask.SavePath, revealedPath)
+	}
+	if !app.IsInTray() || mainWin.shown != 0 {
+		t.Fatalf("expected main window to stay in tray after opening existing file")
+	}
+
+	// Action 2: Cancel / Dismiss -> closes toast without waking main window.
+	app.EnqueueIncomingDownload(ipc.AddDownloadRequest{
+		URL:         srv.URL + "/files/report.pdf?token=cancel",
+		Filename:    "report.pdf",
+		SaveDir:     tempDir,
+		StartPaused: true,
+	})
+	if app.toastKind != toastKindDuplicate {
+		t.Fatalf("expected duplicate toast to reopen")
+	}
+	app.DismissToast()
+	if toastWin.IsVisible() || !app.IsInTray() || mainWin.shown != 0 {
+		t.Fatalf("expected cancel to hide toast and keep main window in tray")
+	}
+
+	// Action 3: Download as Copy -> adds new task, closes toast, does NOT wake main window.
+	app.EnqueueIncomingDownload(ipc.AddDownloadRequest{
+		URL:         srv.URL + "/files/report.pdf?token=copy",
+		Filename:    "report.pdf",
+		SaveDir:     tempDir,
+		StartPaused: true,
+	})
+	app.resolveToastDuplicateDownloadCopy()
+	if toastWin.IsVisible() || !app.IsInTray() || mainWin.shown != 0 {
+		t.Fatalf("expected Download as Copy to hide toast and keep main window in tray")
+	}
+	if got := len(eng.GetTasks()); got != 2 {
+		t.Fatalf("expected 2 tasks after Download as Copy, got %d", got)
+	}
+
+	// Action 4: Overwrite / Re-download -> replaces original task, closes toast, does NOT wake main window.
+	app.EnqueueIncomingDownload(ipc.AddDownloadRequest{
+		URL:         srv.URL + "/files/report.pdf?token=overwrite",
+		Filename:    "report.pdf",
+		SaveDir:     tempDir,
+		StartPaused: true,
+	})
+	app.resolveToastDuplicateOverwrite()
+	if toastWin.IsVisible() || !app.IsInTray() || mainWin.shown != 0 {
+		t.Fatalf("expected Overwrite to hide toast and keep main window in tray")
+	}
+	if _, err := eng.GetTask(completedTask.ID); err == nil {
+		t.Fatalf("expected original task %q to be deleted on overwrite", completedTask.ID)
+	}
+
+	// Action 5: Focus Existing Task on non-completed task -> explicitly wakes main window.
+	remaining := eng.GetTasks()
+	if len(remaining) == 0 {
+		t.Fatalf("expected at least one remaining task")
+	}
+	app.EnqueueIncomingDownload(ipc.AddDownloadRequest{
+		URL:         remaining[0].URL,
+		Filename:    remaining[0].Filename,
+		SaveDir:     tempDir,
+		StartPaused: true,
+	})
+	app.resolveToastDuplicateFocusOrOpen()
+	if toastWin.IsVisible() {
+		t.Fatalf("expected toast hidden after Focus Existing Task")
+	}
+	if app.IsInTray() || mainWin.shown != 1 || app.selectedTaskID != remaining[0].ID {
+		t.Fatalf("expected Focus Existing Task on incomplete task to wake main window and select task")
+	}
+}
+
+func TestIncomingNewDownloadShowsToastAndAdvancesQueueWithoutWakingMainWindow(t *testing.T) {
+	tempDir := t.TempDir()
+	eng, err := engine.NewEngine(engine.Config{
+		MaxConcurrentDownloads: 2,
+		DefaultSegments:        4,
+		DownloadDir:            tempDir,
+		StateFilePath:          filepath.Join(tempDir, "state.json"),
+		OnboardingCompleted:    true,
+	})
+	if err != nil {
+		t.Fatalf("NewEngine failed: %v", err)
+	}
+	defer eng.Close()
+
+	app := NewApp(eng, nil)
+	mainWin := &mockWindowController{visible: true}
+	toastWin := &mockToastWindowController{}
+	app.SetWindowController(mainWin)
+	app.SetToastWindowController(toastWin)
+	app.SetToastWorkAreaProvider(func() ToastRect {
+		return ToastRect{X: 0, Y: 0, Width: 1920, Height: 1040}
+	})
+	app.HideToTray()
+
+	// Enqueue two distinct downloads while in tray.
+	app.EnqueueIncomingDownload(ipc.AddDownloadRequest{
+		URL:        "https://example.com/first.zip",
+		Filename:   "first.zip",
+		SaveDir:    tempDir,
+		TotalBytes: 12 * 1024 * 1024,
+	})
+	app.EnqueueIncomingDownload(ipc.AddDownloadRequest{
+		URL:      "https://example.com/second.zip",
+		Filename: "second.zip",
+		SaveDir:  tempDir,
+	})
+
+	if !app.IsInTray() || mainWin.shown != 0 {
+		t.Fatalf("expected main window to stay hidden in tray")
+	}
+	if app.toastKind != toastKindIncoming || app.toastIncoming == nil || app.toastIncoming.filename != "first.zip" {
+		t.Fatalf("expected incoming toast for first.zip, got kind=%v incoming=%+v", app.toastKind, app.toastIncoming)
+	}
+	if app.pendingIncomingCount() != 1 {
+		t.Fatalf("expected 1 queued download waiting, got %d", app.pendingIncomingCount())
+	}
+
+	tester := ui.NewTester(app.ToastView, toastWin.bounds.Width, toastWin.bounds.Height)
+	tester.SetScale(1)
+	tester.Frame()
+
+	// Confirm first download (Download Later) -> adds task and advances toast to second.zip.
+	app.submitToastIncomingDownload(false)
+	if !toastWin.IsVisible() || app.toastKind != toastKindIncoming || app.toastIncoming == nil || app.toastIncoming.filename != "second.zip" {
+		t.Fatalf("expected toast to advance to second.zip, got visible=%v kind=%v incoming=%+v",
+			toastWin.IsVisible(), app.toastKind, app.toastIncoming)
+	}
+	if !app.IsInTray() || mainWin.shown != 0 {
+		t.Fatalf("expected main window to remain in tray after confirming toast download")
+	}
+
+	// Dismiss second download -> toast hides cleanly.
+	app.DismissToast()
+	if toastWin.IsVisible() || app.toastKind != toastKindNone {
+		t.Fatalf("expected toast hidden after queue drained")
+	}
+	tasks := eng.GetTasks()
+	if len(tasks) != 1 || !strings.Contains(tasks[0].Filename, "first.zip") {
+		t.Fatalf("expected only first.zip added, got %+v", tasks)
+	}
+}
+
+func TestToastIncomingSubmittingDuplicateTransitionsToDuplicateToast(t *testing.T) {
+	tempDir := t.TempDir()
+	eng, err := engine.NewEngine(engine.Config{
+		MaxConcurrentDownloads: 2,
+		DefaultSegments:        4,
+		DownloadDir:            tempDir,
+		StateFilePath:          filepath.Join(tempDir, "state.json"),
+		OnboardingCompleted:    true,
+	})
+	if err != nil {
+		t.Fatalf("NewEngine failed: %v", err)
+	}
+	defer eng.Close()
+
+	orig, err := eng.AddTask(engine.AddTaskRequest{
+		URL:         "https://example.com/archive.zip",
+		Filename:    "archive.zip",
+		SaveDir:     tempDir,
+		StartPaused: true,
+	})
+	if err != nil {
+		t.Fatalf("AddTask failed: %v", err)
+	}
+
+	app := NewApp(eng, nil)
+	mainWin := &mockWindowController{visible: true}
+	toastWin := &mockToastWindowController{}
+	app.SetWindowController(mainWin)
+	app.SetToastWindowController(toastWin)
+	app.HideToTray()
+
+	// Start with a non-duplicate URL, then user renames filename to collide with archive.zip.
+	app.EnqueueIncomingDownload(ipc.AddDownloadRequest{
+		URL:      "https://example.com/other.zip",
+		Filename: "other.zip",
+		SaveDir:  tempDir,
+	})
+	if app.toastKind != toastKindIncoming || app.toastIncoming == nil {
+		t.Fatalf("expected incoming toast")
+	}
+	app.toastIncoming.filename = "archive.zip"
+	app.toastIncoming.lastAutoTarget = "archive.zip|https://example.com/other.zip"
+	app.submitToastIncomingDownload(false)
+
+	if app.toastKind != toastKindDuplicate || app.toastDupTask == nil || app.toastDupTask.ID != orig.ID {
+		t.Fatalf("expected transition to duplicate toast for %q, got kind=%v dup=%v", orig.ID, app.toastKind, app.toastDupTask)
+	}
+	if !app.IsInTray() || mainWin.shown != 0 {
+		t.Fatalf("expected main window to stay hidden in tray on duplicate transition")
+	}
+}
+
+func TestToastDispatchToUIThreadRaceFree(t *testing.T) {
+	tempDir := t.TempDir()
+	eng, err := engine.NewEngine(engine.DefaultConfig(tempDir, filepath.Join(tempDir, "state.json")))
+	if err != nil {
+		t.Fatalf("NewEngine failed: %v", err)
+	}
+	defer eng.Close()
+
+	app := NewApp(eng, nil)
+	mainWin := &mockDispatchWindowController{hwnd: 0xCAFE}
+	toastWin := &mockDispatchToastController{}
+	app.SetWindowController(mainWin)
+	app.SetToastWindowController(toastWin)
+	app.HideToTray()
+
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		for i := 0; i < 10; i++ {
+			app.EnqueueIncomingDownload(ipc.AddDownloadRequest{
+				URL:      "https://example.com/file.zip",
+				Filename: "file.zip",
+			})
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		for i := 0; i < 10; i++ {
+			app.SetToastWindowController(toastWin)
+			app.invalidateToast()
+		}
+	}()
+	wg.Wait()
+
+	if toastWin.showInactive.Load() != 0 || mainWin.shown.Load() != 0 {
+		t.Fatalf("expected UI calls deferred to Update(), got toastShow=%d mainShow=%d",
+			toastWin.showInactive.Load(), mainWin.shown.Load())
+	}
+	toastWin.drainOnUIThread()
+	if toastWin.showInactive.Load() != 1 || mainWin.shown.Load() != 0 || !app.IsInTray() {
+		t.Fatalf("expected toast shown once without waking main window, got toastShow=%d mainShow=%d inTray=%v",
+			toastWin.showInactive.Load(), mainWin.shown.Load(), app.IsInTray())
+	}
+}

@@ -71,13 +71,29 @@ func TestTrayPowerSaveAndWakeOnIncomingDownload(t *testing.T) {
 	tester.SetScale(1)
 	tester.Frame()
 
-	// Incoming IPC download wakes window immediately from tray.
+	// Incoming IPC download shows the bottom-right toast without waking the main window from tray.
+	toastWin := &mockToastWindowController{}
+	app.SetToastWindowController(toastWin)
 	app.EnqueueIncomingDownload(ipc.AddDownloadRequest{
 		URL:      "https://example.com/archive.zip",
 		Filename: "archive.zip",
 	})
+	if !app.IsInTray() || win.shown != 0 || win.focused != 0 {
+		t.Fatalf("expected EnqueueIncomingDownload to keep main window in tray, inTray=%v shown=%d focused=%d",
+			app.IsInTray(), win.shown, win.focused)
+	}
+	if !toastWin.IsVisible() || toastWin.showInactive != 1 {
+		t.Fatalf("expected bottom-right toast shown via ShowInactive, visible=%v showInactive=%d",
+			toastWin.IsVisible(), toastWin.showInactive)
+	}
+	if app.FrameScheduleMode() != FrameSchedulePaused {
+		t.Fatalf("expected FrameSchedulePaused while main window remains in tray, got %v", app.FrameScheduleMode())
+	}
+
+	// Explicit WakeFromTray wakes the main window immediately.
+	app.WakeFromTray()
 	if app.IsInTray() {
-		t.Fatalf("expected EnqueueIncomingDownload to wake app from tray")
+		t.Fatalf("expected WakeFromTray to wake app from tray")
 	}
 	if win.shown != 1 || win.focused != 1 || win.invalidated != 1 {
 		t.Fatalf("expected Show/Focus/Invalidate on wake, got shown=%d focused=%d invalidated=%d", win.shown, win.focused, win.invalidated)
@@ -184,7 +200,7 @@ func TestOnboardingFlowAndConfigPersistence(t *testing.T) {
 	}
 }
 
-func TestIncomingDownloadDialogBringsWindowToForegroundFromBackgroundOrTray(t *testing.T) {
+func TestIncomingDownloadDialogUsesToastAndBringToForegroundWakesMainWindow(t *testing.T) {
 	tempDir := t.TempDir()
 	eng, err := engine.NewEngine(engine.DefaultConfig(tempDir, filepath.Join(tempDir, "state.json")))
 	if err != nil {
@@ -194,7 +210,9 @@ func TestIncomingDownloadDialogBringsWindowToForegroundFromBackgroundOrTray(t *t
 
 	app := NewApp(eng, nil)
 	win := &mockWindowController{hwnd: 0xBEEF, visible: true}
+	toastWin := &mockToastWindowController{}
 	app.SetWindowController(win)
+	app.SetToastWindowController(toastWin)
 
 	var fgCalls []uintptr
 	app.bringToForegroundFn = func(hwnd uintptr) bool {
@@ -202,48 +220,34 @@ func TestIncomingDownloadDialogBringsWindowToForegroundFromBackgroundOrTray(t *t
 		return true
 	}
 
-	// Case 1: App is NOT in tray (e.g. minimized to taskbar or behind browser).
-	// EnqueueIncomingDownload must still restore/show/focus and invoke OS bring-to-foreground.
+	// Case 1: Incoming download from browser must show bottom-right toast without
+	// restoring/focusing the full main window.
 	app.EnqueueIncomingDownload(ipc.AddDownloadRequest{
 		URL:      "https://i.ytimg.com/vi/dQw4w9WgXcQ/maxresdefault.jpg",
 		Filename: "video-thumbnail.jpg",
 	})
-	if win.shown != 1 || win.restored != 1 || win.focused != 1 || win.invalidated != 1 {
-		t.Fatalf("expected Show/Restore/Focus/Invalidate from background, got shown=%d restored=%d focused=%d invalidated=%d",
-			win.shown, win.restored, win.focused, win.invalidated)
+	if win.shown != 0 || win.restored != 0 || win.focused != 0 || len(fgCalls) != 0 {
+		t.Fatalf("expected main window untouched on incoming download, got shown=%d restored=%d focused=%d fg=%v",
+			win.shown, win.restored, win.focused, fgCalls)
 	}
-	if len(fgCalls) != 1 || fgCalls[0] != 0xBEEF {
-		t.Fatalf("expected bringToForegroundFn(0xBEEF) once on enqueue, got %v", fgCalls)
-	}
-
-	// Rendering the next frame pops the incoming download into Download Info Dialog,
-	// clears onboarding/settings modals, and ensures foreground activation.
-	tester := ui.NewTester(app.View, 1120, 700)
-	tester.SetScale(1)
-	tester.Frame()
-
-	if !app.showAddModal || !app.inputFromExtension || app.showOnboardingModal {
-		t.Fatalf("expected Download Info Dialog open and onboarding hidden, got add=%v ext=%v onboarding=%v",
-			app.showAddModal, app.inputFromExtension, app.showOnboardingModal)
-	}
-	if len(fgCalls) < 2 {
-		t.Fatalf("expected openIncomingDownloadDialog to also invoke bringToForegroundFn, got %v", fgCalls)
+	if !toastWin.IsVisible() || toastWin.showInactive != 1 || app.toastKind != toastKindIncoming {
+		t.Fatalf("expected incoming download toast shown via ShowInactive, visible=%v showInactive=%d kind=%v",
+			toastWin.IsVisible(), toastWin.showInactive, app.toastKind)
 	}
 
-	// Case 2: App is hidden in tray and openIncomingDownloadDialog is triggered.
-	app.showAddModal = false
+	// Case 2: Explicit BringToForeground (e.g. tray click / second instance) must
+	// wake from tray and invoke OS bring-to-foreground on the main window.
 	app.HideToTray()
 	if !app.IsInTray() || win.visible {
 		t.Fatalf("expected app hidden in tray")
 	}
-
-	app.openIncomingDownloadDialog(ipc.AddDownloadRequest{
-		URL:      "https://sns-webpic-qc.xhscdn.com/cover.webp",
-		Filename: "rednote-thumbnail.webp",
-	})
-	if app.IsInTray() || !win.visible || !app.showAddModal {
-		t.Fatalf("expected openIncomingDownloadDialog to wake from tray and open modal, inTray=%v visible=%v modal=%v",
-			app.IsInTray(), win.visible, app.showAddModal)
+	app.BringToForeground()
+	if app.IsInTray() || !win.visible || win.shown != 1 || win.restored != 1 || win.focused != 1 {
+		t.Fatalf("expected BringToForeground to wake main window, inTray=%v visible=%v shown=%d restored=%d focused=%d",
+			app.IsInTray(), win.visible, win.shown, win.restored, win.focused)
+	}
+	if len(fgCalls) != 1 || fgCalls[0] != 0xBEEF {
+		t.Fatalf("expected bringToForegroundFn(0xBEEF) once, got %v", fgCalls)
 	}
 }
 
@@ -305,17 +309,14 @@ func TestBringToForegroundAndInvalidateDispatchToUIThreadAndRaceFree(t *testing.
 		return true
 	}
 
-	// Off-UI-thread EnqueueIncomingDownload must marshal through Update() rather than
+	// Off-UI-thread BringToForeground must marshal through Update() rather than
 	// directly calling Show/Restore/Focus/bringToForegroundFn on the caller goroutine.
 	var wg sync.WaitGroup
 	wg.Add(2)
 	go func() {
 		defer wg.Done()
 		for i := 0; i < 10; i++ {
-			app.EnqueueIncomingDownload(ipc.AddDownloadRequest{
-				URL:      "https://example.com/file.zip",
-				Filename: "file.zip",
-			})
+			app.BringToForeground()
 		}
 	}()
 	go func() {
@@ -457,6 +458,8 @@ func TestOptInClipboardMonitorSequenceGatedAndWorksInTray(t *testing.T) {
 	}
 
 	// Enable Clipboard Monitor and hide to tray.
+	toastWin := &mockToastWindowController{}
+	app.SetToastWindowController(toastWin)
 	cfg := eng.Config()
 	cfg.MonitorClipboard = true
 	eng.UpdateConfig(cfg)
@@ -475,18 +478,22 @@ func TestOptInClipboardMonitorSequenceGatedAndWorksInTray(t *testing.T) {
 		t.Fatalf("expected app to remain in tray when clipboard unchanged")
 	}
 
-	// Changing clipboard sequence with a downloadable URL wakes the app from tray.
+	// Changing clipboard sequence with a downloadable URL opens the bottom-right toast
+	// while keeping the main window hidden in tray.
 	clipMu.Lock()
 	clipText = "https://cdn.example.com/installer-v2.zip"
 	clipMu.Unlock()
 	seq.Store(11)
 
 	deadline := time.Now().Add(400 * time.Millisecond)
-	for time.Now().Before(deadline) && app.IsInTray() {
+	for time.Now().Before(deadline) && !toastWin.IsVisible() {
 		time.Sleep(10 * time.Millisecond)
 	}
-	if app.IsInTray() {
-		t.Fatalf("expected clipboard download URL to wake app from tray")
+	if !toastWin.IsVisible() {
+		t.Fatalf("expected clipboard download URL to open bottom-right toast")
+	}
+	if !app.IsInTray() {
+		t.Fatalf("expected main window to remain hidden in tray when toast opens")
 	}
 	if got := readCalls.Load(); got != 1 {
 		t.Fatalf("expected exactly 1 clipboard read on sequence change, got %d", got)
