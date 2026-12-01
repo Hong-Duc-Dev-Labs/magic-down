@@ -222,14 +222,17 @@ func (t *Task) processProbeResponse(resp *http.Response, downloadDir string) {
 	acceptRanges := resp.Header.Get("Accept-Ranges")
 	isRangedStatus := resp.StatusCode == http.StatusPartialContent
 	contentRange := resp.Header.Get("Content-Range")
+	newETag := strings.TrimSpace(resp.Header.Get("ETag"))
+	newLastMod := strings.TrimSpace(resp.Header.Get("Last-Modified"))
 
 	totalSize := int64(-1)
 	if resp.ContentLength > 0 {
 		totalSize = resp.ContentLength
 	}
 
+	newSupportsRanges := false
 	if isRangedStatus && contentRange != "" {
-		t.SupportsRanges = true
+		newSupportsRanges = true
 		// Content-Range format: bytes 0-0/123456
 		parts := strings.Split(contentRange, "/")
 		if len(parts) == 2 {
@@ -239,11 +242,46 @@ func (t *Task) processProbeResponse(resp *http.Response, downloadDir string) {
 			}
 		}
 	} else if strings.EqualFold(acceptRanges, "bytes") && totalSize > 0 {
-		t.SupportsRanges = true
-	} else {
-		t.SupportsRanges = false
+		newSupportsRanges = true
 	}
 
+	// If partial progress already exists and the remote resource's validators
+	// or size no longer match, discard the stale .magicpart and segments so
+	// new bytes are never mixed into old data.
+	hasProgress := atomic.LoadInt64(&t.DownloadedBytes) > 0
+	if !hasProgress {
+		for _, seg := range t.Segments {
+			if atomic.LoadInt64(&seg.Downloaded) > 0 {
+				hasProgress = true
+				break
+			}
+		}
+	}
+	remoteChanged := false
+	if t.ETag != "" && newETag != "" && t.ETag != newETag {
+		remoteChanged = true
+	} else if t.ETag == "" && t.LastModified != "" && newLastMod != "" && t.LastModified != newLastMod {
+		remoteChanged = true
+	} else if t.TotalBytes > 0 && totalSize > 0 && t.TotalBytes != totalSize {
+		remoteChanged = true
+	} else if t.SupportsRanges && !newSupportsRanges {
+		remoteChanged = true
+	}
+	if hasProgress && remoteChanged {
+		if t.PartPath != "" {
+			_ = os.Remove(t.PartPath)
+		}
+		atomic.StoreInt64(&t.DownloadedBytes, 0)
+		t.Segments = nil
+	}
+
+	if newETag != "" || remoteChanged {
+		t.ETag = newETag
+	}
+	if newLastMod != "" || remoteChanged {
+		t.LastModified = newLastMod
+	}
+	t.SupportsRanges = newSupportsRanges
 	t.TotalBytes = totalSize
 
 	// Partition segments if range supported and not already partitioned
@@ -342,7 +380,66 @@ func (t *Task) Start(parentCtx context.Context, client *http.Client, onUpdate fu
 	}
 
 	if supportsRanges && totalBytes > 0 && numSegments > 0 {
-		return t.runRangedDownload(ctx, client, onUpdate)
+		err := t.runRangedDownload(ctx, client, onUpdate)
+		if errors.Is(err, ErrRemoteFileChanged) && ctx.Err() == nil {
+			return t.restartAfterRemoteChange(ctx, client, onUpdate)
+		}
+		return err
+	}
+
+	return t.runSingleStreamDownload(ctx, client, onUpdate)
+}
+
+// restartAfterRemoteChange wipes stale partial state after the server reports
+// a changed resource, re-probes fresh metadata, and restarts the download once.
+func (t *Task) restartAfterRemoteChange(ctx context.Context, client *http.Client, onUpdate func(*Task)) error {
+	t.mu.Lock()
+	partPath := t.PartPath
+	savePath := t.SavePath
+	onStateDirty := t.onStateDirty
+	atomic.StoreInt64(&t.DownloadedBytes, 0)
+	t.Segments = nil
+	t.TotalBytes = -1
+	t.ETag = ""
+	t.LastModified = ""
+	t.Speed = 0
+	t.ETA = 0
+	t.speedCalc = newSpeedCalculator(0)
+	t.mu.Unlock()
+
+	if partPath != "" {
+		_ = os.Remove(partPath)
+	}
+	if onStateDirty != nil {
+		onStateDirty()
+	}
+
+	if err := t.Probe(ctx, client, filepath.Dir(savePath)); err != nil {
+		if ctx.Err() != nil {
+			t.markPaused(onUpdate)
+			return ctx.Err()
+		}
+		t.fail(fmt.Sprintf("remote file changed; re-probe failed: %v", err), onUpdate)
+		return err
+	}
+
+	t.mu.Lock()
+	t.Status = StatusDownloading
+	supportsRanges := t.SupportsRanges
+	totalBytes := t.TotalBytes
+	numSegments := len(t.Segments)
+	t.mu.Unlock()
+
+	if onUpdate != nil {
+		onUpdate(t)
+	}
+
+	if supportsRanges && totalBytes > 0 && numSegments > 0 {
+		err := t.runRangedDownload(ctx, client, onUpdate)
+		if errors.Is(err, ErrRemoteFileChanged) && ctx.Err() == nil {
+			t.fail(fmt.Sprintf("remote file changed during download: %v", err), onUpdate)
+		}
+		return err
 	}
 
 	return t.runSingleStreamDownload(ctx, client, onUpdate)
@@ -355,6 +452,8 @@ func (t *Task) runRangedDownload(ctx context.Context, client *http.Client, onUpd
 	taskURL := t.URL
 	cookies := t.Cookies
 	referrer := t.Referrer
+	etag := t.ETag
+	lastModified := t.LastModified
 	numSegments := t.NumSegments
 	onStateDirty := t.onStateDirty
 	var headers map[string]string
@@ -376,9 +475,14 @@ func (t *Task) runRangedDownload(ctx context.Context, client *http.Client, onUpd
 	}
 	defer partFile.Close()
 
+	// Mark .magicpart as sparse on Windows NTFS before Truncate so writing
+	// distant segment offsets does not force NTFS to zero-fill the gap.
+	// Errors are non-fatal (e.g. FAT32/exFAT).
+	_ = setFileSparse(partFile, true)
+
 	// Pre-allocate / truncate file to expected size
 	if err := partFile.Truncate(totalBytes); err != nil {
-		// Non-fatal if filesystem doesn't support preallocation, but log
+		// Non-fatal if filesystem doesn't support preallocation
 	}
 
 	onChunk := func(delta int64) {
@@ -391,6 +495,27 @@ func (t *Task) runRangedDownload(ctx context.Context, client *http.Client, onUpd
 		if onUpdate != nil {
 			onUpdate(t)
 		}
+	}
+
+	validators := rangeValidators{
+		ETag:         etag,
+		LastModified: lastModified,
+		OnValidators: func(respETag, respLastMod string) {
+			t.mu.Lock()
+			changed := false
+			if t.ETag == "" && respETag != "" {
+				t.ETag = respETag
+				changed = true
+			}
+			if t.LastModified == "" && respLastMod != "" {
+				t.LastModified = respLastMod
+				changed = true
+			}
+			t.mu.Unlock()
+			if changed && onStateDirty != nil {
+				onStateDirty()
+			}
+		},
 	}
 
 	limiter := t.limiter
@@ -429,6 +554,9 @@ func (t *Task) runRangedDownload(ctx context.Context, client *http.Client, onUpd
 		numWorkers = 1
 	}
 
+	segCtx, segCancel := context.WithCancel(ctx)
+	defer segCancel()
+
 	var (
 		wg       sync.WaitGroup
 		errMu    sync.Mutex
@@ -440,7 +568,7 @@ func (t *Task) runRangedDownload(ctx context.Context, client *http.Client, onUpd
 		go func() {
 			defer wg.Done()
 			for {
-				if ctx.Err() != nil {
+				if segCtx.Err() != nil {
 					return
 				}
 				var seg *Segment
@@ -456,8 +584,13 @@ func (t *Task) runRangedDownload(ctx context.Context, client *http.Client, onUpd
 					seg.setStatus("done")
 					continue
 				}
-				if err := downloadSegment(ctx, client, taskURL, headers, cookies, referrer, seg, partFile, taskLimiter, limiter, maxRetries, onChunk, onRetry); err != nil {
-					if !errors.Is(err, context.Canceled) {
+				if err := downloadSegment(segCtx, client, taskURL, headers, cookies, referrer, validators, seg, partFile, taskLimiter, limiter, maxRetries, onChunk, onRetry); err != nil {
+					if errors.Is(err, ErrRemoteFileChanged) {
+						errMu.Lock()
+						firstErr = err
+						errMu.Unlock()
+						segCancel()
+					} else if !errors.Is(err, context.Canceled) {
 						errMu.Lock()
 						if firstErr == nil {
 							firstErr = err
@@ -490,6 +623,10 @@ func (t *Task) runRangedDownload(ctx context.Context, client *http.Client, onUpd
 
 	// Check segment errors
 	if firstErr != nil {
+		if errors.Is(firstErr, ErrRemoteFileChanged) {
+			_ = partFile.Close()
+			return firstErr
+		}
 		t.fail(fmt.Sprintf("segment error: %v", firstErr), onUpdate)
 		return firstErr
 	}
@@ -503,6 +640,9 @@ func (t *Task) runRangedDownload(ctx context.Context, client *http.Client, onUpd
 	t.mu.RUnlock()
 	atomic.StoreInt64(&t.DownloadedBytes, actualDownloaded)
 
+	// Clear the NTFS sparse flag once all segments have been written;
+	// non-fatal if the filesystem declines or does not support sparse files.
+	_ = setFileSparse(partFile, false)
 	partFile.Sync()
 	partFile.Close()
 
@@ -512,6 +652,7 @@ func (t *Task) runRangedDownload(ctx context.Context, client *http.Client, onUpd
 
 func (t *Task) runSingleStreamDownload(ctx context.Context, client *http.Client, onUpdate func(*Task)) error {
 	maxRetries := t.retryBudget()
+	restarted := false
 	for attempt := 0; ; attempt++ {
 		retryable, err := t.runSingleStreamAttempt(ctx, client, onUpdate)
 		if err == nil {
@@ -520,6 +661,20 @@ func (t *Task) runSingleStreamDownload(ctx context.Context, client *http.Client,
 		if ctx.Err() != nil {
 			t.markPaused(onUpdate)
 			return ctx.Err()
+		}
+		if errors.Is(err, ErrRemoteFileChanged) && !restarted {
+			restarted = true
+			t.mu.Lock()
+			partPath := t.PartPath
+			t.ETag = ""
+			t.LastModified = ""
+			t.TotalBytes = -1
+			atomic.StoreInt64(&t.DownloadedBytes, 0)
+			t.mu.Unlock()
+			if partPath != "" {
+				_ = os.Remove(partPath)
+			}
+			continue
 		}
 		if !retryable || attempt >= maxRetries {
 			t.fail(fmt.Sprintf("download failed: %v", err), onUpdate)
@@ -536,27 +691,46 @@ func (t *Task) runSingleStreamDownload(ctx context.Context, client *http.Client,
 // runSingleStreamAttempt performs one non-ranged (or whole-file ranged) transfer,
 // resuming from the existing .magicpart size when the server honours Range.
 func (t *Task) runSingleStreamAttempt(ctx context.Context, client *http.Client, onUpdate func(*Task)) (retryable bool, err error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, t.URL, nil)
+	t.mu.RLock()
+	taskURL := t.URL
+	referrer := t.Referrer
+	cookies := t.Cookies
+	partPath := t.PartPath
+	etag := t.ETag
+	lastMod := t.LastModified
+	var headers map[string]string
+	if len(t.Headers) > 0 {
+		headers = make(map[string]string, len(t.Headers))
+		for k, v := range t.Headers {
+			headers[k] = v
+		}
+	}
+	t.mu.RUnlock()
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, taskURL, nil)
 	if err != nil {
 		return false, fmt.Errorf("request creation error: %w", err)
 	}
 
 	req.Header.Set("User-Agent", "MagicDown/1.0 (Windows NT 10.0; Win64; x64)")
-	if t.Referrer != "" {
-		req.Header.Set("Referer", t.Referrer)
+	if referrer != "" {
+		req.Header.Set("Referer", referrer)
 	}
-	if t.Cookies != "" {
-		req.Header.Set("Cookie", t.Cookies)
+	if cookies != "" {
+		req.Header.Set("Cookie", cookies)
 	}
-	for k, v := range t.Headers {
+	for k, v := range headers {
 		req.Header.Set(k, v)
 	}
 
-	// Resume single stream if possible
+	// Resume single stream if possible, guarded by If-Range.
 	var startOffset int64 = 0
-	if fi, statErr := os.Stat(t.PartPath); statErr == nil && fi.Size() > 0 {
+	if fi, statErr := os.Stat(partPath); statErr == nil && fi.Size() > 0 {
 		startOffset = fi.Size()
 		req.Header.Set("Range", fmt.Sprintf("bytes=%d-", startOffset))
+		if ir := ifRangeValue(etag, lastMod); ir != "" {
+			req.Header.Set("If-Range", ir)
+		}
 	}
 
 	resp, err := client.Do(req)
@@ -573,30 +747,56 @@ func (t *Task) runSingleStreamAttempt(ctx context.Context, client *http.Client, 
 		return retryableStatus(resp.StatusCode), fmt.Errorf("unexpected HTTP status: %d", resp.StatusCode)
 	}
 
+	respETag := strings.TrimSpace(resp.Header.Get("ETag"))
+	respLastMod := strings.TrimSpace(resp.Header.Get("Last-Modified"))
+	if resuming {
+		if etag != "" && respETag != "" && respETag != etag {
+			return false, fmt.Errorf("%w: single-stream ETag changed from %s to %s", ErrRemoteFileChanged, etag, respETag)
+		}
+		if etag == "" && lastMod != "" && respLastMod != "" && respLastMod != lastMod {
+			return false, fmt.Errorf("%w: single-stream Last-Modified changed from %s to %s", ErrRemoteFileChanged, lastMod, respLastMod)
+		}
+	}
+
 	var file *os.File
 	if resuming {
-		file, err = os.OpenFile(t.PartPath, os.O_APPEND|os.O_WRONLY, 0666)
+		file, err = os.OpenFile(partPath, os.O_APPEND|os.O_WRONLY, 0666)
 		atomic.StoreInt64(&t.DownloadedBytes, startOffset)
 	} else {
-		// Reset or start from 0
+		// Reset or start from 0 (also handles 200 OK on If-Range mismatch cleanly).
 		startOffset = 0
 		atomic.StoreInt64(&t.DownloadedBytes, 0)
-		file, err = os.OpenFile(t.PartPath, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0666)
+		file, err = os.OpenFile(partPath, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0666)
 	}
 	if err != nil {
 		return false, fmt.Errorf("failed to open file for writing: %w", err)
 	}
 	defer file.Close()
 
+	t.mu.Lock()
+	if !resuming {
+		if respETag != "" {
+			t.ETag = respETag
+		}
+		if respLastMod != "" {
+			t.LastModified = respLastMod
+		}
+	} else {
+		if t.ETag == "" && respETag != "" {
+			t.ETag = respETag
+		}
+		if t.LastModified == "" && respLastMod != "" {
+			t.LastModified = respLastMod
+		}
+	}
 	var expectedSize int64
 	if resp.ContentLength > 0 {
 		expectedSize = startOffset + resp.ContentLength
-		t.mu.Lock()
-		if t.TotalBytes <= 0 {
+		if !resuming || t.TotalBytes <= 0 {
 			t.TotalBytes = expectedSize
 		}
-		t.mu.Unlock()
 	}
+	t.mu.Unlock()
 
 	buf := make([]byte, 64*1024)
 	for {
@@ -936,6 +1136,8 @@ func (t *Task) Clone() *Task {
 		ETA:             t.ETA,
 		Status:          t.Status,
 		SupportsRanges:  t.SupportsRanges,
+		ETag:            t.ETag,
+		LastModified:    t.LastModified,
 		IsHLS:           t.IsHLS,
 		Plan:            t.Plan.Clone(),
 		ConvertFormat:   t.ConvertFormat,

@@ -69,6 +69,8 @@ type Task struct {
 	ETA             int64             `json:"eta"`   // seconds remaining
 	Status          TaskStatus        `json:"status"`
 	SupportsRanges  bool              `json:"supports_ranges"`
+	ETag            string            `json:"etag,omitempty"`
+	LastModified    string            `json:"last_modified,omitempty"`
 	IsHLS           bool              `json:"is_hls,omitempty"`
 	Plan            *DownloadPlan     `json:"plan,omitempty"`
 	ConvertFormat   string            `json:"convert_format,omitempty"`
