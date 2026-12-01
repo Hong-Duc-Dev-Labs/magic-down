@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -645,16 +646,34 @@ func (e *Engine) ResumeAll() {
 	go e.processQueue()
 }
 
-// GetTasks returns thread-safe snapshots of all current tasks.
+// GetTasks returns thread-safe snapshots of all current tasks ordered newest-first
+// (by CreatedAt descending, breaking ties by reverse insertion order).
+// e.tasks remains in FIFO insertion order so processQueue runs queued tasks FIFO.
 func (e *Engine) GetTasks() []*Task {
 	e.mu.RLock()
 	tasks := make([]*Task, len(e.tasks))
 	copy(tasks, e.tasks)
 	e.mu.RUnlock()
 
-	result := make([]*Task, len(tasks))
+	type indexedTask struct {
+		task  *Task
+		index int
+	}
+	items := make([]indexedTask, len(tasks))
 	for i, t := range tasks {
-		result[i] = t.Clone()
+		items[i] = indexedTask{task: t.Clone(), index: i}
+	}
+	sort.Slice(items, func(i, j int) bool {
+		ti, tj := items[i].task.CreatedAt, items[j].task.CreatedAt
+		if !ti.Equal(tj) {
+			return ti.After(tj)
+		}
+		return items[i].index > items[j].index
+	})
+
+	result := make([]*Task, len(items))
+	for i, item := range items {
+		result[i] = item.task
 	}
 	return result
 }

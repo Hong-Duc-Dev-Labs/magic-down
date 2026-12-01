@@ -3,6 +3,7 @@ package engine
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -740,4 +741,161 @@ func TestConcurrentSaveStateStress(t *testing.T) {
 		}()
 	}
 	wg.Wait()
+}
+
+// TestGetTasksNewestFirstAndPersistenceReload verifies GetTasks returns tasks
+// newest-first (including equal-timestamp tie-breaking and reload from state.json).
+func TestGetTasksNewestFirstAndPersistenceReload(t *testing.T) {
+	tempDir := t.TempDir()
+	stateFile := filepath.Join(tempDir, "state.json")
+	eng, err := NewEngine(Config{
+		MaxConcurrentDownloads: 2,
+		DefaultSegments:        4,
+		DownloadDir:            tempDir,
+		StateFilePath:          stateFile,
+	})
+	if err != nil {
+		t.Fatalf("failed to init engine: %v", err)
+	}
+
+	t1, err := eng.AddTask(AddTaskRequest{URL: "https://example.com/1.bin", Filename: "1.bin", StartPaused: true})
+	if err != nil {
+		t.Fatalf("add t1: %v", err)
+	}
+	t2, err := eng.AddTask(AddTaskRequest{URL: "https://example.com/2.bin", Filename: "2.bin", StartPaused: true})
+	if err != nil {
+		t.Fatalf("add t2: %v", err)
+	}
+	t3, err := eng.AddTask(AddTaskRequest{URL: "https://example.com/3.bin", Filename: "3.bin", StartPaused: true})
+	if err != nil {
+		t.Fatalf("add t3: %v", err)
+	}
+
+	got := eng.GetTasks()
+	if len(got) != 3 || got[0].ID != t3.ID || got[1].ID != t2.ID || got[2].ID != t1.ID {
+		t.Fatalf("expected newest-first order [%s %s %s], got [%s %s %s]",
+			t3.ID, t2.ID, t1.ID, got[0].ID, got[1].ID, got[2].ID)
+	}
+	eng.Close()
+
+	// Reload from persisted state with out-of-order CreatedAt and a zero-time legacy entry.
+	now := time.Now()
+	persisted := []*Task{
+		{ID: "old", URL: "https://example.com/old.bin", Filename: "old.bin", Status: StatusCompleted, CreatedAt: now.Add(-10 * time.Minute)},
+		{ID: "legacy", URL: "https://example.com/legacy.bin", Filename: "legacy.bin", Status: StatusCompleted},
+		{ID: "newest", URL: "https://example.com/newest.bin", Filename: "newest.bin", Status: StatusPaused, CreatedAt: now.Add(-1 * time.Minute)},
+		{ID: "mid", URL: "https://example.com/mid.bin", Filename: "mid.bin", Status: StatusCompleted, CreatedAt: now.Add(-5 * time.Minute)},
+	}
+	raw, err := json.MarshalIndent(persisted, "", "  ")
+	if err != nil {
+		t.Fatalf("marshal persisted: %v", err)
+	}
+	if err := os.WriteFile(stateFile, raw, 0644); err != nil {
+		t.Fatalf("write state file: %v", err)
+	}
+
+	eng2, err := NewEngine(Config{
+		MaxConcurrentDownloads: 2,
+		DefaultSegments:        4,
+		DownloadDir:            tempDir,
+		StateFilePath:          stateFile,
+	})
+	if err != nil {
+		t.Fatalf("failed to reload engine: %v", err)
+	}
+	defer eng2.Close()
+
+	reloaded := eng2.GetTasks()
+	wantIDs := []string{"newest", "mid", "old", "legacy"}
+	if len(reloaded) != len(wantIDs) {
+		t.Fatalf("expected %d reloaded tasks, got %d", len(wantIDs), len(reloaded))
+	}
+	for i, want := range wantIDs {
+		if reloaded[i].ID != want {
+			t.Fatalf("reloaded[%d]: expected %q, got %q", i, want, reloaded[i].ID)
+		}
+	}
+}
+
+// TestQueueRemainsFIFOWithNewestFirstDisplay verifies processQueue executes
+// queued downloads in FIFO order while GetTasks displays newest-first.
+func TestQueueRemainsFIFOWithNewestFirstDisplay(t *testing.T) {
+	var orderMu sync.Mutex
+	var downloadOrder []string
+	firstStarted := make(chan struct{})
+	releaseFirst := make(chan struct{})
+	var firstOnce sync.Once
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodHead {
+			w.Header().Set("Content-Length", "4")
+			w.WriteHeader(http.StatusOK)
+			return
+		}
+		orderMu.Lock()
+		downloadOrder = append(downloadOrder, r.URL.Path)
+		orderMu.Unlock()
+		if r.URL.Path == "/first.bin" {
+			firstOnce.Do(func() { close(firstStarted) })
+			<-releaseFirst
+		}
+		w.Header().Set("Content-Length", "4")
+		_, _ = w.Write([]byte("data"))
+	}))
+	defer srv.Close()
+
+	tempDir := t.TempDir()
+	eng, err := NewEngine(Config{
+		MaxConcurrentDownloads: 1,
+		DefaultSegments:        1,
+		DownloadDir:            tempDir,
+		StateFilePath:          filepath.Join(tempDir, "state.json"),
+	})
+	if err != nil {
+		t.Fatalf("failed to init engine: %v", err)
+	}
+	defer eng.Close()
+
+	// Add 3 paused tasks, then queue them all at once via ResumeAll so slot 1
+	// runs /first.bin, and /second.bin must be picked before /third.bin (FIFO).
+	t1, err := eng.AddTask(AddTaskRequest{URL: srv.URL + "/first.bin", Filename: "first.bin", StartPaused: true})
+	if err != nil {
+		t.Fatalf("add first: %v", err)
+	}
+	t2, err := eng.AddTask(AddTaskRequest{URL: srv.URL + "/second.bin", Filename: "second.bin", StartPaused: true})
+	if err != nil {
+		t.Fatalf("add second: %v", err)
+	}
+	t3, err := eng.AddTask(AddTaskRequest{URL: srv.URL + "/third.bin", Filename: "third.bin", StartPaused: true})
+	if err != nil {
+		t.Fatalf("add third: %v", err)
+	}
+
+	// Display order is newest-first.
+	displayed := eng.GetTasks()
+	if displayed[0].ID != t3.ID || displayed[1].ID != t2.ID || displayed[2].ID != t1.ID {
+		t.Fatalf("expected display order [t3 t2 t1], got [%s %s %s]", displayed[0].ID, displayed[1].ID, displayed[2].ID)
+	}
+
+	eng.ResumeAll()
+	select {
+	case <-firstStarted:
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for first.bin to start")
+	}
+	close(releaseFirst)
+
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		if eng.IsIdle() {
+			break
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+
+	orderMu.Lock()
+	defer orderMu.Unlock()
+	if len(downloadOrder) != 3 || downloadOrder[0] != "/first.bin" || downloadOrder[1] != "/second.bin" || downloadOrder[2] != "/third.bin" {
+		t.Fatalf("expected FIFO execution [/first.bin /second.bin /third.bin], got %v", downloadOrder)
+	}
 }

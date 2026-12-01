@@ -334,8 +334,8 @@ func TestDuplicateDetectionResolutionPathsAndModalExclusivity(t *testing.T) {
 	if len(tasks) != 2 {
 		t.Fatalf("expected 2 tasks after Download as Copy, got %d", len(tasks))
 	}
-	if !strings.Contains(tasks[1].Filename, "(1)") {
-		t.Errorf("expected copied filename to contain (1), got %q", tasks[1].Filename)
+	if !strings.Contains(tasks[0].Filename, "(1)") {
+		t.Errorf("expected newest copied task at top with (1), got %q", tasks[0].Filename)
 	}
 
 	// Path 3: Overwrite / Re-download
@@ -726,4 +726,103 @@ func TestBatchModalSchedulerSettingsAndClipboardMonitor(t *testing.T) {
 		t.Fatalf("expected HandleScheduleStop to start sleep countdown, got active=%v act=%q", active, act)
 	}
 	app.cancelPowerCountdown()
+}
+
+func TestFilterTasksNewestFirstAcrossFiltersAndOverwrite(t *testing.T) {
+	tempDir := t.TempDir()
+	t.Setenv("MAGICDOWN_IPC_TOKEN_PATH", filepath.Join(tempDir, "ipc.token"))
+	stateFile := filepath.Join(tempDir, "state.json")
+
+	now := time.Now()
+	seedTasks := []*engine.Task{
+		{
+			ID:        "old-vid",
+			URL:       "https://cdn.example.com/demo-old.webm",
+			Filename:  "demo-old.webm",
+			SavePath:  filepath.Join(tempDir, "demo-old.webm"),
+			Status:    engine.StatusCompleted,
+			CreatedAt: now.Add(-15 * time.Minute),
+		},
+		{
+			ID:        "mid-doc",
+			URL:       "https://cdn.example.com/demo-spec.pdf",
+			Filename:  "demo-spec.pdf",
+			SavePath:  filepath.Join(tempDir, "demo-spec.pdf"),
+			Status:    engine.StatusPaused,
+			CreatedAt: now.Add(-5 * time.Minute),
+		},
+		{
+			ID:        "new-vid",
+			URL:       "https://cdn.example.com/demo-new.webm",
+			Filename:  "demo-new.webm",
+			SavePath:  filepath.Join(tempDir, "demo-new.webm"),
+			Status:    engine.StatusCompleted,
+			CreatedAt: now.Add(-1 * time.Minute),
+		},
+	}
+	raw, _ := json.MarshalIndent(seedTasks, "", "  ")
+	if err := os.WriteFile(stateFile, raw, 0644); err != nil {
+		t.Fatalf("write seed state: %v", err)
+	}
+
+	eng, err := engine.NewEngine(engine.Config{
+		MaxConcurrentDownloads: 2,
+		DefaultSegments:        4,
+		DownloadDir:            tempDir,
+		StateFilePath:          stateFile,
+	})
+	if err != nil {
+		t.Fatalf("init engine: %v", err)
+	}
+	defer eng.Close()
+
+	srv := ipc.NewServer(eng, 0)
+	if err := srv.Start(); err != nil {
+		t.Fatalf("start ipc: %v", err)
+	}
+	defer srv.Stop()
+
+	app := NewApp(eng, srv)
+
+	// All tasks: newest first
+	all := app.filterTasks(eng.GetTasks())
+	if len(all) != 3 || all[0].ID != "new-vid" || all[1].ID != "mid-doc" || all[2].ID != "old-vid" {
+		t.Fatalf("expected all newest-first [new-vid mid-doc old-vid], got %+v", all)
+	}
+
+	// Status filter (Completed) + Category filter (Video) + Search query
+	app.filterStatus = "Completed"
+	app.filterCategory = CatVideo
+	app.searchQuery = "demo"
+	filtered := app.filterTasks(eng.GetTasks())
+	if len(filtered) != 2 || filtered[0].ID != "new-vid" || filtered[1].ID != "old-vid" {
+		t.Fatalf("expected filtered newest-first [new-vid old-vid], got %+v", filtered)
+	}
+
+	// Overwrite / Re-download an older task places the new task at the very top.
+	app.filterStatus = "All"
+	app.filterCategory = CatAll
+	app.searchQuery = ""
+	oldTask, err := eng.GetTask("old-vid")
+	if err != nil {
+		t.Fatalf("get old-vid: %v", err)
+	}
+	app.openDuplicateModal(oldTask, engine.AddTaskRequest{
+		URL:         oldTask.URL,
+		Filename:    oldTask.Filename,
+		SaveDir:     tempDir,
+		StartPaused: true,
+	})
+	app.resolveDuplicateOverwrite()
+
+	afterOverwrite := app.filterTasks(eng.GetTasks())
+	if len(afterOverwrite) != 3 {
+		t.Fatalf("expected 3 tasks after overwrite, got %d", len(afterOverwrite))
+	}
+	if afterOverwrite[0].Filename != "demo-old.webm" || afterOverwrite[0].ID == "old-vid" {
+		t.Fatalf("expected overwritten task at top with fresh ID, got id=%q file=%q", afterOverwrite[0].ID, afterOverwrite[0].Filename)
+	}
+	if app.selectedTaskID != afterOverwrite[0].ID {
+		t.Fatalf("expected selectedTaskID=%q, got %q", afterOverwrite[0].ID, app.selectedTaskID)
+	}
 }
