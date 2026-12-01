@@ -256,6 +256,21 @@ type App struct {
 	ytdlpMessageOK     bool
 	ytdlpMessageErr    bool
 
+	// FFmpeg status & installer state (protected by ffmpegMu)
+	checkFFmpegStatusFn func(context.Context) engine.FFmpegStatus
+	installFFmpegFn     func(context.Context, engine.FFmpegProgressFunc) (engine.FFmpegStatus, error)
+	ffmpegMu            sync.Mutex
+	ffmpegChecked       bool
+	ffmpegChecking      bool
+	ffmpegInstalling    bool
+	ffmpegStatus        engine.FFmpegStatus
+	ffmpegStage         string
+	ffmpegDownloaded    int64
+	ffmpegTotal         int64
+	ffmpegMessage       string
+	ffmpegMessageOK     bool
+	ffmpegMessageErr    bool
+
 	// First-run Welcome / Onboarding modal state
 	showOnboardingModal       bool
 	onboardingDownloadDir     string
@@ -1134,6 +1149,7 @@ func (a *App) openSettingsModal() {
 	a.refreshNativeStatus()
 	a.refreshDetectedBrowsers()
 	a.refreshYTDLPStatusAsync()
+	a.refreshFFmpegStatusAsync()
 	a.cancelDeleteTask()
 	a.cancelDuplicateModal()
 	a.closeRefreshModal()
@@ -1927,6 +1943,7 @@ func (a *App) renderSettingsModal(c *ui.Context, pal Palette) {
 							a.refreshDetectedBrowsers()
 						} else if item.tab == settingsTabUpdates {
 							a.refreshYTDLPStatusAsync()
+							a.refreshFFmpegStatusAsync()
 						}
 					}
 				}
@@ -2396,6 +2413,9 @@ func (a *App) renderSettingsUpdatesTab(c *ui.Context, pal Palette) {
 
 	// YouTube (yt-dlp) status & one-click installer card
 	a.renderYTDLPCard(c, pal)
+
+	// FFmpeg status & one-click installer card
+	a.renderFFmpegCard(c, pal)
 }
 
 func (a *App) registerNativeMessaging() {
@@ -2829,6 +2849,193 @@ func (a *App) renderYTDLPCard(c *ui.Context, pal Palette) {
 					progressLabel = i18n.Tf("ytdlp.stage_downloading_total", FormatBytes(downloaded), FormatBytes(total), pct*100)
 				} else {
 					progressLabel = i18n.Tf("ytdlp.stage_downloading", FormatBytes(downloaded))
+				}
+			}
+			ui.Progress(c, pct).
+				Height(6).
+				Radius(999).
+				Background(pal.TrackBg).
+				TextColor(pal.Accent)
+			ui.Text(c, progressLabel).FontSize(11).FontFeatures("tnum").TextColor(pal.TextMuted)
+		} else if msg != "" {
+			msgColor := pal.TextSecondary
+			if msgErr {
+				msgColor = pal.Danger
+			} else if msgOK {
+				msgColor = pal.Success
+			}
+			ui.Text(c, msg).FontSize(11).TextColor(msgColor)
+		}
+	})
+}
+
+func (a *App) refreshFFmpegStatusAsync() {
+	a.ffmpegMu.Lock()
+	if a.ffmpegChecking || a.ffmpegInstalling {
+		a.ffmpegMu.Unlock()
+		return
+	}
+	a.ffmpegChecking = true
+	a.ffmpegMu.Unlock()
+	a.invalidateUI()
+
+	checkFn := a.checkFFmpegStatusFn
+	if checkFn == nil {
+		checkFn = engine.CheckFFmpegStatus
+	}
+
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
+		defer cancel()
+		st := checkFn(ctx)
+
+		a.ffmpegMu.Lock()
+		a.ffmpegChecking = false
+		a.ffmpegChecked = true
+		a.ffmpegStatus = st
+		a.ffmpegMu.Unlock()
+		a.invalidateUI()
+	}()
+}
+
+func (a *App) triggerFFmpegInstall() {
+	a.ffmpegMu.Lock()
+	if a.ffmpegInstalling {
+		a.ffmpegMu.Unlock()
+		return
+	}
+	a.ffmpegInstalling = true
+	a.ffmpegStage = engine.FFmpegStageDownloading
+	a.ffmpegDownloaded = 0
+	a.ffmpegTotal = 0
+	a.ffmpegMessage = ""
+	a.ffmpegMessageOK = false
+	a.ffmpegMessageErr = false
+	a.ffmpegMu.Unlock()
+	a.invalidateUI()
+
+	installFn := a.installFFmpegFn
+	if installFn == nil {
+		installFn = a.engine.InstallFFmpeg
+	}
+
+	go func() {
+		st, err := installFn(context.Background(), func(downloaded, total int64, stage string) {
+			a.ffmpegMu.Lock()
+			a.ffmpegDownloaded = downloaded
+			a.ffmpegTotal = total
+			if stage != "" {
+				a.ffmpegStage = stage
+			}
+			a.ffmpegMu.Unlock()
+			a.invalidateUI()
+		})
+
+		a.ffmpegMu.Lock()
+		a.ffmpegInstalling = false
+		a.ffmpegStage = ""
+		if err != nil {
+			a.ffmpegMessageErr = true
+			a.ffmpegMessageOK = false
+			a.ffmpegMessage = i18n.Tf("ffmpeg.install_err", err.Error())
+		} else {
+			a.ffmpegChecked = true
+			a.ffmpegStatus = st
+			a.ffmpegMessageOK = true
+			a.ffmpegMessageErr = false
+			if st.Version != "" {
+				a.ffmpegMessage = i18n.Tf("ffmpeg.install_ok", st.Version)
+			} else {
+				a.ffmpegMessage = i18n.T("ffmpeg.install_ok_no_ver")
+			}
+		}
+		a.ffmpegMu.Unlock()
+		a.invalidateUI()
+	}()
+}
+
+func (a *App) renderFFmpegCard(c *ui.Context, pal Palette) {
+	a.ffmpegMu.Lock()
+	checked := a.ffmpegChecked
+	checking := a.ffmpegChecking
+	installing := a.ffmpegInstalling
+	st := a.ffmpegStatus
+	stage := a.ffmpegStage
+	downloaded := a.ffmpegDownloaded
+	total := a.ffmpegTotal
+	msg := a.ffmpegMessage
+	msgOK := a.ffmpegMessageOK
+	msgErr := a.ffmpegMessageErr
+	a.ffmpegMu.Unlock()
+
+	ui.Column(c).Padding(12, 14).Radius(8).Background(pal.InputBg).Border(1, pal.Border).Gap(10).Children(func() {
+		ui.Row(c).AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(12).Children(func() {
+			ui.Column(c).Gap(2).Grow(1).Children(func() {
+				ui.Text(c, i18n.T("ffmpeg.section_title")).FontSize(13).FontWeight(600).TextColor(pal.TextPrimary).SingleLine().Ellipsis("...")
+				switch {
+				case checking && !checked:
+					ui.Text(c, i18n.T("ffmpeg.checking")).FontSize(11).TextColor(pal.TextSecondary).SingleLine().Ellipsis("...")
+				case st.Installed:
+					label := i18n.T("ffmpeg.installed_no_ver")
+					if st.Version != "" {
+						label = i18n.Tf("ffmpeg.installed", st.Version)
+					}
+					ui.Text(c, label).FontSize(11).FontWeight(500).TextColor(pal.Success).SingleLine().Ellipsis("...")
+				default:
+					ui.Text(c, i18n.T("ffmpeg.not_installed")).FontSize(11).TextColor(pal.Warning).SingleLine().Ellipsis("...")
+				}
+			})
+
+			ui.Row(c).Gap(6).AlignItems(ui.Center).Shrink(0).Children(func() {
+				switch {
+				case installing:
+					toolbarButton(c, pal, iconDownload, i18n.T("ffmpeg.btn_installing"), true, false)
+				case st.Installed:
+					if toolbarButton(c, pal, iconRefresh, i18n.T("ffmpeg.btn_recheck"), checking, false) {
+						a.refreshFFmpegStatusAsync()
+					}
+					if toolbarButton(c, pal, iconDownload, i18n.T("ffmpeg.btn_update"), checking, false) {
+						a.triggerFFmpegInstall()
+					}
+				case checking && !checked:
+					toolbarButton(c, pal, iconDownload, i18n.T("ffmpeg.btn_install"), true, false)
+				default:
+					if toolbarButton(c, pal, iconRefresh, i18n.T("ffmpeg.btn_recheck"), checking, false) {
+						a.refreshFFmpegStatusAsync()
+					}
+					if primaryCTA(c, pal, iconDownload, i18n.T("ffmpeg.btn_install")) {
+						a.triggerFFmpegInstall()
+					}
+				}
+			})
+		})
+
+		if st.Installed && st.Path != "" {
+			ui.Text(c, shortenYTDLPPath(st.Path)).FontSize(11).TextColor(pal.TextMuted).SingleLine().Ellipsis("...")
+		}
+
+		if installing {
+			pct := 0.0
+			var progressLabel string
+			switch stage {
+			case engine.FFmpegStageVerifying:
+				pct = 1.0
+				progressLabel = i18n.T("ffmpeg.stage_verifying")
+			case engine.FFmpegStageExtracting:
+				pct = 1.0
+				progressLabel = i18n.T("ffmpeg.stage_extracting")
+			case engine.FFmpegStageInstalling:
+				pct = 1.0
+				progressLabel = i18n.T("ffmpeg.stage_installing")
+			default:
+				if total > 0 {
+					pct = float64(downloaded) / float64(total)
+					if pct > 1 {
+						pct = 1
+					}
+					progressLabel = i18n.Tf("ffmpeg.stage_downloading_total", FormatBytes(downloaded), FormatBytes(total), pct*100)
+				} else {
+					progressLabel = i18n.Tf("ffmpeg.stage_downloading", FormatBytes(downloaded))
 				}
 			}
 			ui.Progress(c, pct).

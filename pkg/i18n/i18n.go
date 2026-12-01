@@ -399,6 +399,26 @@ var catalogs = map[Lang]map[string]string{
 		"ytdlp.install_ok_no_ver":       "yt-dlp installed successfully",
 		"ytdlp.install_err":             "Failed to install yt-dlp: %s",
 
+		// FFmpeg
+		"ffmpeg.section_title":           "FFmpeg (MP4 Muxing & MP3)",
+		"ffmpeg.section_sub":             "Required for merging 1080p+/4K MP4 video+audio and exporting MP3",
+		"ffmpeg.checking":                "Checking FFmpeg status...",
+		"ffmpeg.installed":               "Installed (%s)",
+		"ffmpeg.installed_no_ver":        "Installed",
+		"ffmpeg.not_installed":           "Not installed — required for 1080p+/4K MP4 and MP3",
+		"ffmpeg.btn_install":             "Install FFmpeg",
+		"ffmpeg.btn_update":              "Update FFmpeg",
+		"ffmpeg.btn_recheck":             "Re-check",
+		"ffmpeg.btn_installing":          "Installing...",
+		"ffmpeg.stage_downloading":       "Downloading FFmpeg... %s",
+		"ffmpeg.stage_downloading_total": "Downloading FFmpeg... %s / %s (%.0f%%)",
+		"ffmpeg.stage_verifying":         "Verifying SHA-256 checksum...",
+		"ffmpeg.stage_extracting":        "Extracting ffmpeg.exe...",
+		"ffmpeg.stage_installing":        "Installing FFmpeg...",
+		"ffmpeg.install_ok":              "FFmpeg installed (%s)",
+		"ffmpeg.install_ok_no_ver":       "FFmpeg installed successfully",
+		"ffmpeg.install_err":             "Failed to install FFmpeg: %s",
+
 		// Welcome / Onboarding Modal
 		"onboarding.title":                "Welcome to MagicDown",
 		"onboarding.subtitle":             "Quick setup for downloads, startup, system tray, and browser integration",
@@ -767,6 +787,26 @@ var catalogs = map[Lang]map[string]string{
 		"ytdlp.install_ok":              "Đã cài đặt yt-dlp (%s)",
 		"ytdlp.install_ok_no_ver":       "Đã cài đặt yt-dlp thành công",
 		"ytdlp.install_err":             "Cài đặt yt-dlp thất bại: %s",
+
+		// FFmpeg
+		"ffmpeg.section_title":           "FFmpeg (Ghép MP4 & Xuất MP3)",
+		"ffmpeg.section_sub":             "Cần thiết để ghép video+âm thanh MP4 1080p+/4K và xuất MP3",
+		"ffmpeg.checking":                "Đang kiểm tra trạng thái FFmpeg...",
+		"ffmpeg.installed":               "Đã cài đặt (%s)",
+		"ffmpeg.installed_no_ver":        "Đã cài đặt",
+		"ffmpeg.not_installed":           "Chưa cài đặt — cần cho MP4 1080p+/4K và MP3",
+		"ffmpeg.btn_install":             "Cài đặt FFmpeg",
+		"ffmpeg.btn_update":              "Cập nhật FFmpeg",
+		"ffmpeg.btn_recheck":             "Kiểm tra lại",
+		"ffmpeg.btn_installing":          "Đang cài đặt...",
+		"ffmpeg.stage_downloading":       "Đang tải FFmpeg... %s",
+		"ffmpeg.stage_downloading_total": "Đang tải FFmpeg... %s / %s (%.0f%%)",
+		"ffmpeg.stage_verifying":         "Đang xác minh mã băm SHA-256...",
+		"ffmpeg.stage_extracting":        "Đang giải nén ffmpeg.exe...",
+		"ffmpeg.stage_installing":        "Đang cài đặt FFmpeg...",
+		"ffmpeg.install_ok":              "Đã cài đặt FFmpeg (%s)",
+		"ffmpeg.install_ok_no_ver":       "Đã cài đặt FFmpeg thành công",
+		"ffmpeg.install_err":             "Cài đặt FFmpeg thất bại: %s",
 
 		// Welcome / Onboarding Modal
 		"onboarding.title":               "Chào mừng đến với MagicDown",
