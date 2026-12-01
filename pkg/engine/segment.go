@@ -2,11 +2,45 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"strings"
 	"sync/atomic"
 )
+
+// ErrRemoteFileChanged indicates that the remote resource changed since
+// partial progress was recorded, so continuing into the existing .magicpart
+// file would corrupt the output.
+var ErrRemoteFileChanged = errors.New("remote file changed on server")
+
+// rangeValidators carries HTTP validators used to guard ranged resume requests
+// with If-Range and verify 206 responses against previously recorded metadata.
+type rangeValidators struct {
+	ETag         string
+	LastModified string
+	OnValidators func(etag, lastModified string)
+}
+
+// isStrongETag reports whether etag is a strong RFC 9110 entity-tag (quoted,
+// not prefixed with weak indicator "W/").
+func isStrongETag(etag string) bool {
+	etag = strings.TrimSpace(etag)
+	if etag == "" || strings.HasPrefix(etag, "W/") || strings.HasPrefix(etag, "w/") {
+		return false
+	}
+	return len(etag) >= 2 && etag[0] == '"' && etag[len(etag)-1] == '"'
+}
+
+// ifRangeValue returns the RFC 9110 If-Range header value, preferring a strong
+// ETag and falling back to Last-Modified when ETag is absent or weak.
+func ifRangeValue(etag, lastModified string) string {
+	if isStrongETag(etag) {
+		return strings.TrimSpace(etag)
+	}
+	return strings.TrimSpace(lastModified)
+}
 
 const (
 	// defaultMinStealRemaining is the minimum remaining bytes an active segment
@@ -131,6 +165,7 @@ func downloadSegment(
 	headers map[string]string,
 	cookies string,
 	referrer string,
+	validators rangeValidators,
 	seg *Segment,
 	writer io.WriterAt,
 	taskLimiter *rateLimiter,
@@ -143,7 +178,7 @@ func downloadSegment(
 
 	var lastErr error
 	for attempt := 0; ; attempt++ {
-		retryable, err := downloadSegmentAttempt(ctx, client, taskURL, headers, cookies, referrer, seg, writer, taskLimiter, globalLimiter, onChunkDownloaded)
+		retryable, err := downloadSegmentAttempt(ctx, client, taskURL, headers, cookies, referrer, validators, seg, writer, taskLimiter, globalLimiter, onChunkDownloaded)
 		if err == nil {
 			seg.setStatus("done")
 			return nil
@@ -180,6 +215,7 @@ func downloadSegmentAttempt(
 	headers map[string]string,
 	cookies string,
 	referrer string,
+	validators rangeValidators,
 	seg *Segment,
 	writer io.WriterAt,
 	taskLimiter *rateLimiter,
@@ -199,7 +235,11 @@ func downloadSegmentAttempt(
 		return false, fmt.Errorf("segment %d failed to create request: %w", seg.Index, err)
 	}
 
+	ifRange := ifRangeValue(validators.ETag, validators.LastModified)
 	req.Header.Set("Range", fmt.Sprintf("bytes=%d-%d", rangeStart, rangeEnd))
+	if ifRange != "" {
+		req.Header.Set("If-Range", ifRange)
+	}
 	req.Header.Set("User-Agent", "MagicDown/1.0 (Windows NT 10.0; Win64; x64)")
 	if referrer != "" {
 		req.Header.Set("Referer", referrer)
@@ -223,10 +263,25 @@ func downloadSegmentAttempt(
 	if resp.StatusCode != http.StatusPartialContent && resp.StatusCode != http.StatusOK {
 		return retryableStatus(resp.StatusCode), fmt.Errorf("segment %d unexpected status code: %d", seg.Index, resp.StatusCode)
 	}
-	// A range request answered with a full 200 after progress would restart the
-	// body at byte 0 and corrupt the file, so treat it as a hard failure.
-	if resp.StatusCode == http.StatusOK && rangeStart > seg.Start {
-		return false, fmt.Errorf("segment %d server ignored resume range at offset %d", seg.Index, rangeStart)
+	// A full 200 OK in response to a ranged request means either If-Range
+	// failed (the remote file changed) or the server ignored Range. Writing a
+	// body that starts at byte 0 into a non-zero offset or alongside existing
+	// progress would silently corrupt the file.
+	if resp.StatusCode == http.StatusOK && (ifRange != "" || rangeStart > 0) {
+		return false, fmt.Errorf("%w: segment %d received 200 OK for range starting at %d", ErrRemoteFileChanged, seg.Index, rangeStart)
+	}
+	if resp.StatusCode == http.StatusPartialContent {
+		respETag := strings.TrimSpace(resp.Header.Get("ETag"))
+		respLastMod := strings.TrimSpace(resp.Header.Get("Last-Modified"))
+		if validators.ETag != "" && respETag != "" && respETag != validators.ETag {
+			return false, fmt.Errorf("%w: segment %d ETag changed from %s to %s", ErrRemoteFileChanged, seg.Index, validators.ETag, respETag)
+		}
+		if validators.ETag == "" && validators.LastModified != "" && respLastMod != "" && respLastMod != validators.LastModified {
+			return false, fmt.Errorf("%w: segment %d Last-Modified changed from %s to %s", ErrRemoteFileChanged, seg.Index, validators.LastModified, respLastMod)
+		}
+		if validators.OnValidators != nil && (respETag != "" || respLastMod != "") {
+			validators.OnValidators(respETag, respLastMod)
+		}
 	}
 
 	buf := make([]byte, 64*1024) // 64 KB buffer
