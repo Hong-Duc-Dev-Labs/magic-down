@@ -319,7 +319,7 @@ function sanitizeHeaders(rawHeaders) {
   return out;
 }
 
-function buildDownloadPayload({ url, audioUrl = "", filename = "", referrer = "", cookies = "", headers = null, convertFormat = "", targetFormat = "", outputFormat = "", audioBitrate = "", ytdlpFormat = "", plan = null, size = 0 }) {
+function buildDownloadPayload({ url, audioUrl = "", filename = "", referrer = "", cookies = "", headers = null, convertFormat = "", targetFormat = "", outputFormat = "", audioBitrate = "", ytdlpFormat = "", downloadSubtitles = false, subtitleLangs = "", plan = null, size = 0 }) {
   const safeHeaders = sanitizeHeaders(headers);
   const safeFilename = sanitizeDownloadFilename(filename);
   const payload = {
@@ -352,6 +352,12 @@ function buildDownloadPayload({ url, audioUrl = "", filename = "", referrer = ""
   if (typeof ytdlpFormat === "string" && ytdlpFormat.trim()) {
     payload.ytdlp_format = ytdlpFormat.trim();
   }
+  if (downloadSubtitles) {
+    payload.download_subtitles = true;
+    if (typeof subtitleLangs === "string" && subtitleLangs.trim()) {
+      payload.subtitle_langs = subtitleLangs.trim();
+    }
+  }
   const safePlan = sanitizeDownloadPlan(plan);
   if (safePlan) {
     payload.plan = safePlan;
@@ -359,9 +365,9 @@ function buildDownloadPayload({ url, audioUrl = "", filename = "", referrer = ""
   return payload;
 }
 
-async function forwardDownload({ url, audioUrl = "", filename = "", referrer = "", headers = null, convertFormat = "", targetFormat = "", outputFormat = "", audioBitrate = "", ytdlpFormat = "", plan = null, size = 0 }) {
+async function forwardDownload({ url, audioUrl = "", filename = "", referrer = "", headers = null, convertFormat = "", targetFormat = "", outputFormat = "", audioBitrate = "", ytdlpFormat = "", downloadSubtitles = false, subtitleLangs = "", plan = null, size = 0 }) {
   const cookies = await getCookiesHeader(url);
-  const payload = buildDownloadPayload({ url, audioUrl, filename, referrer, cookies, headers, convertFormat, targetFormat, outputFormat, audioBitrate, ytdlpFormat, plan, size });
+  const payload = buildDownloadPayload({ url, audioUrl, filename, referrer, cookies, headers, convertFormat, targetFormat, outputFormat, audioBitrate, ytdlpFormat, downloadSubtitles, subtitleLangs, plan, size });
 
   const resp = await sendNativeMessage(payload);
 
@@ -1702,6 +1708,8 @@ if (typeof chrome !== "undefined" && chrome.runtime && chrome.runtime.onMessage)
         outputFormat: message.outputFormat || "",
         audioBitrate: message.audioBitrate || "",
         ytdlpFormat: message.ytdlpFormat || "",
+        downloadSubtitles: Boolean(message.downloadSubtitles),
+        subtitleLangs: message.subtitleLangs || "",
         plan: message.plan || null,
         size: typeof message.size === "number" ? message.size : 0
       }).then(sendResponse);
@@ -1714,6 +1722,15 @@ if (typeof chrome !== "undefined" && chrome.runtime && chrome.runtime.onMessage)
         return false;
       }
       sendNativeMessage({ action: "resolve_youtube", url: targetUrl }).then(sendResponse);
+      return true;
+    }
+    if (message.type === "resolveMedia") {
+      const targetUrl = typeof message.url === "string" ? message.url.trim() : "";
+      if (!targetUrl) {
+        sendResponse({ success: false, error: "missing media URL" });
+        return false;
+      }
+      sendNativeMessage({ action: "resolve_media", url: targetUrl }).then(sendResponse);
       return true;
     }
     if (message.type === "setTabYouTubeVideos") {

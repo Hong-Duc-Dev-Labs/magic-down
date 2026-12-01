@@ -36,9 +36,11 @@ type AddDownloadRequest struct {
 	ConvertFormat string            `json:"convert_format,omitempty"`
 	TargetFormat  string            `json:"target_format,omitempty"`
 	OutputFormat  string            `json:"output_format,omitempty"`
-	AudioBitrate  string            `json:"audio_bitrate,omitempty"`
-	YTDLPFormat   string            `json:"ytdlp_format,omitempty"`
-	Plan          json.RawMessage   `json:"plan,omitempty"`
+	AudioBitrate      string            `json:"audio_bitrate,omitempty"`
+	YTDLPFormat       string            `json:"ytdlp_format,omitempty"`
+	DownloadSubtitles bool              `json:"download_subtitles,omitempty"`
+	SubtitleLangs     string            `json:"subtitle_langs,omitempty"`
+	Plan              json.RawMessage   `json:"plan,omitempty"`
 	AutoStart     bool              `json:"auto_start"`
 	StartPaused   bool              `json:"start_paused,omitempty"`
 	SkipDialog    bool              `json:"skip_dialog,omitempty"`
@@ -232,6 +234,7 @@ func (s *Server) Start() error {
 	mux.HandleFunc("/downloads/resume", s.handleResume)
 	mux.HandleFunc("/downloads/delete", s.handleDelete)
 	mux.HandleFunc("/youtube/resolve", s.handleResolveYouTube)
+	mux.HandleFunc("/media/resolve", s.handleResolveMedia)
 	mux.HandleFunc("/config", s.handleConfig)
 
 	s.httpServer = &http.Server{
@@ -438,6 +441,10 @@ func (s *Server) handleAddDownload(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
+	if _, err := engine.ValidateSubtitleLangs(req.SubtitleLangs); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
 
 	var plan *engine.DownloadPlan
 	if len(req.Plan) > 0 {
@@ -482,9 +489,11 @@ func (s *Server) handleAddDownload(w http.ResponseWriter, r *http.Request) {
 		ConvertFormat: req.ConvertFormat,
 		TargetFormat:  req.TargetFormat,
 		OutputFormat:  req.OutputFormat,
-		AudioBitrate:  req.AudioBitrate,
-		YTDLPFormat:   req.YTDLPFormat,
-		Plan:          plan,
+		AudioBitrate:      req.AudioBitrate,
+		YTDLPFormat:       req.YTDLPFormat,
+		DownloadSubtitles: req.DownloadSubtitles,
+		SubtitleLangs:     req.SubtitleLangs,
+		Plan:              plan,
 		AutoStart:     req.AutoStart,
 		StartPaused:   req.StartPaused,
 	})
@@ -526,6 +535,33 @@ func (s *Server) handleResolveYouTube(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	res, err := engine.ResolveYouTube(r.Context(), req.URL)
+	w.Header().Set("Content-Type", "application/json")
+	if err != nil {
+		resp := ResolveYouTubeResponse{
+			Success:      false,
+			YTDLPMissing: engine.IsYTDLPMissingError(err),
+			Error:        err.Error(),
+		}
+		_ = json.NewEncoder(w).Encode(resp)
+		return
+	}
+	_ = json.NewEncoder(w).Encode(ResolveYouTubeResponse{
+		Success: true,
+		YouTube: res,
+	})
+}
+
+func (s *Server) handleResolveMedia(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	var req ResolveYouTubeRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		http.Error(w, fmt.Sprintf("invalid json: %v", err), http.StatusBadRequest)
+		return
+	}
+	res, err := engine.ResolveMedia(r.Context(), req.URL)
 	w.Header().Set("Content-Type", "application/json")
 	if err != nil {
 		resp := ResolveYouTubeResponse{

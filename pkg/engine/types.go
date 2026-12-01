@@ -73,10 +73,12 @@ type Task struct {
 	Plan            *DownloadPlan     `json:"plan,omitempty"`
 	ConvertFormat   string            `json:"convert_format,omitempty"`
 	TargetFormat    string            `json:"target_format,omitempty"`
-	OutputFormat    string            `json:"output_format,omitempty"`
-	AudioBitrate    string            `json:"audio_bitrate,omitempty"`
-	YTDLPFormat     string            `json:"ytdlp_format,omitempty"`
-	SpeedLimitKBps  int64             `json:"speed_limit_kbps,omitempty"` // 0 = use global limit only
+	OutputFormat      string            `json:"output_format,omitempty"`
+	AudioBitrate      string            `json:"audio_bitrate,omitempty"`
+	YTDLPFormat       string            `json:"ytdlp_format,omitempty"`
+	DownloadSubtitles bool              `json:"download_subtitles,omitempty"`
+	SubtitleLangs     string            `json:"subtitle_langs,omitempty"`
+	SpeedLimitKBps    int64             `json:"speed_limit_kbps,omitempty"` // 0 = use global limit only
 	NumSegments     int               `json:"num_segments"`
 	Segments        []*Segment        `json:"segments"`
 	ErrorMessage    string            `json:"error_message,omitempty"`
@@ -95,6 +97,7 @@ type Task struct {
 	speedCalc    *speedCalculator   `json:"-"`
 	limiter      *rateLimiter       `json:"-"` // global engine limiter
 	taskLimiter  *rateLimiter       `json:"-"` // per-task limiter
+	hostLimits   *HostLimitStore    `json:"-"` // adaptive per-host connection cap store
 	retryLimit   int                `json:"-"`
 	onStateDirty func()             `json:"-"`
 }

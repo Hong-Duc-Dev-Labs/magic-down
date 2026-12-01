@@ -187,12 +187,20 @@ type App struct {
 	inputHeaders       map[string]string
 	inputConvertFormat string
 	inputTargetFormat  string
-	inputOutputFormat  string
-	inputAudioBitrate  string
-	inputYTDLPFormat   string
-	inputPlan          *engine.DownloadPlan
-	lastAutoTarget     string
-	addError           string
+	inputOutputFormat      string
+	inputAudioBitrate      string
+	inputYTDLPFormat       string
+	inputDownloadSubtitles bool
+	inputSubtitleLangs     string
+	inputPlan              *engine.DownloadPlan
+	lastAutoTarget         string
+	addError               string
+
+	mediaResolveMu     sync.Mutex
+	mediaResolving     bool
+	mediaResolveURL    string
+	mediaResolveResult *engine.YouTubeResolveResult
+	mediaResolveErr    string
 
 	// Incoming extension downloads waiting for the Download Info Dialog
 	pendingMu       sync.Mutex
@@ -673,9 +681,9 @@ func (a *App) openIncomingDownloadDialog(req ipc.AddDownloadRequest) {
 		saveDir = engine.ResolveSaveDir(cfg.DownloadDir, cat, cfg.AutoCategorize)
 	}
 	segs := req.NumSegments
-	if segs != 4 && segs != 8 && segs != 16 {
+	if segs != 4 && segs != 8 && segs != 16 && segs != 32 {
 		segs = cfg.DefaultSegments
-		if segs != 4 && segs != 8 && segs != 16 {
+		if segs != 4 && segs != 8 && segs != 16 && segs != 32 {
 			segs = 8
 		}
 	}
@@ -687,24 +695,26 @@ func (a *App) openIncomingDownloadDialog(req ipc.AddDownloadRequest) {
 	if dup := a.engine.FindDuplicate(rawURL, candidateSavePath); dup != nil {
 		autoStart := req.AutoStart || !req.StartPaused
 		a.openDuplicateModal(dup, engine.AddTaskRequest{
-			URL:           rawURL,
-			AudioURL:      audioURL,
-			Category:      cat,
-			Filename:      filename,
-			SaveDir:       saveDir,
-			NumSegments:   segs,
-			TotalBytes:    estimatedSize,
-			Referrer:      req.Referrer,
-			Cookies:       req.Cookies,
-			Headers:       req.Headers,
-			ConvertFormat: req.ConvertFormat,
-			TargetFormat:  req.TargetFormat,
-			OutputFormat:  req.OutputFormat,
-			AudioBitrate:  req.AudioBitrate,
-			YTDLPFormat:   req.YTDLPFormat,
-			Plan:          parsedPlan,
-			AutoStart:     autoStart,
-			StartPaused:   !autoStart,
+			URL:               rawURL,
+			AudioURL:          audioURL,
+			Category:          cat,
+			Filename:          filename,
+			SaveDir:           saveDir,
+			NumSegments:       segs,
+			TotalBytes:        estimatedSize,
+			Referrer:          req.Referrer,
+			Cookies:           req.Cookies,
+			Headers:           req.Headers,
+			ConvertFormat:     req.ConvertFormat,
+			TargetFormat:      req.TargetFormat,
+			OutputFormat:      req.OutputFormat,
+			AudioBitrate:      req.AudioBitrate,
+			YTDLPFormat:       req.YTDLPFormat,
+			DownloadSubtitles: req.DownloadSubtitles,
+			SubtitleLangs:     req.SubtitleLangs,
+			Plan:              parsedPlan,
+			AutoStart:         autoStart,
+			StartPaused:       !autoStart,
 		})
 		a.BringToForeground()
 		return
@@ -721,6 +731,9 @@ func (a *App) openIncomingDownloadDialog(req ipc.AddDownloadRequest) {
 	a.inputOutputFormat = req.OutputFormat
 	a.inputAudioBitrate = req.AudioBitrate
 	a.inputYTDLPFormat = req.YTDLPFormat
+	a.inputDownloadSubtitles = req.DownloadSubtitles
+	a.inputSubtitleLangs = defaultStr(req.SubtitleLangs, engine.DefaultSubtitleLangs)
+	a.clearMediaResolveState()
 	a.inputEstimatedSize = estimatedSize
 	a.inputPlan = parsedPlan
 	a.inputFilename = filename
@@ -1006,7 +1019,7 @@ func (a *App) openAddModal() {
 	a.inputCategory = engine.CategoryOther
 	a.inputSaveDir = engine.ResolveSaveDir(cfg.DownloadDir, a.inputCategory, cfg.AutoCategorize)
 	a.inputSegments = cfg.DefaultSegments
-	if a.inputSegments != 4 && a.inputSegments != 8 && a.inputSegments != 16 {
+	if a.inputSegments != 4 && a.inputSegments != 8 && a.inputSegments != 16 && a.inputSegments != 32 {
 		a.inputSegments = 8
 	}
 	a.inputEstimatedSize = 0
@@ -1018,7 +1031,10 @@ func (a *App) openAddModal() {
 	a.inputOutputFormat = ""
 	a.inputAudioBitrate = ""
 	a.inputYTDLPFormat = ""
+	a.inputDownloadSubtitles = false
+	a.inputSubtitleLangs = engine.DefaultSubtitleLangs
 	a.inputPlan = nil
+	a.clearMediaResolveState()
 	a.lastAutoTarget = ""
 	a.addError = ""
 	a.cancelDeleteTask()
@@ -1729,7 +1745,27 @@ func (a *App) renderAddModal(c *ui.Context, pal Palette) {
 				})
 			}
 
-			// URL Field + Clipboard Paste button
+			// URL Field + Clipboard Paste + Analyze (yt-dlp) buttons
+			a.mediaResolveMu.Lock()
+			resolving := a.mediaResolving
+			resolvedURL := a.mediaResolveURL
+			resolvedMedia := a.mediaResolveResult
+			resolvedErr := a.mediaResolveErr
+			a.mediaResolveMu.Unlock()
+
+			trimmedURL := strings.TrimSpace(a.inputURL)
+			mediaMatch := resolvedMedia != nil && resolvedURL == trimmedURL
+			if mediaMatch && !resolvedMedia.IsPlaylist && strings.TrimSpace(a.inputFilename) == "" && resolvedMedia.Title != "" {
+				a.inputFilename = engine.SanitizeFilename(resolvedMedia.Title) + ".mp4"
+			}
+			if mediaMatch && !resolvedMedia.IsPlaylist && a.inputYTDLPFormat == "" {
+				if len(resolvedMedia.Variants) > 0 && resolvedMedia.Variants[0].YTDLPFormat != "" {
+					a.inputYTDLPFormat = resolvedMedia.Variants[0].YTDLPFormat
+				} else {
+					a.inputYTDLPFormat = engine.DefaultYTDLPFormat
+				}
+			}
+
 			ui.Column(c).Gap(6).Children(func() {
 				ui.Text(c, i18n.T("add.url_label")).FontSize(12).FontWeight(600).TextColor(pal.TextSecondary)
 				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
@@ -1746,10 +1782,39 @@ func (a *App) renderAddModal(c *ui.Context, pal Palette) {
 							a.addError = ""
 						}
 					}
+					analyzeLabel := i18n.T("add.analyze_media")
+					if resolving {
+						analyzeLabel = i18n.T("add.analyzing_media")
+					}
+					if toolbarButton(c, pal, iconSearch, analyzeLabel, false, resolving || !strings.HasPrefix(trimmedURL, "http")) {
+						a.startMediaResolve()
+					}
 				})
-				if strings.TrimSpace(a.inputFilename) == "" && strings.HasPrefix(strings.TrimSpace(a.inputURL), "http") {
-					preview := engine.ExtractFilename(strings.TrimSpace(a.inputURL), nil)
+				if strings.TrimSpace(a.inputFilename) == "" && strings.HasPrefix(trimmedURL, "http") && !mediaMatch {
+					preview := engine.ExtractFilename(trimmedURL, nil)
 					ui.Text(c, i18n.Tf("add.auto_filename", preview)).FontSize(11).TextColor(pal.Accent)
+				}
+				if mediaMatch {
+					if resolvedMedia.IsPlaylist {
+						ui.Column(c).Padding(8, 10).Radius(7).Background(pal.AccentSoft).Border(1, pal.Border).Gap(3).Children(func() {
+							ui.Text(c, i18n.Tf("add.playlist_badge", resolvedMedia.Title, len(resolvedMedia.Entries))).FontSize(12).FontWeight(600).TextColor(pal.Accent)
+							if resolvedMedia.Truncated {
+								ui.Text(c, i18n.Tf("add.playlist_truncated", len(resolvedMedia.Entries), resolvedMedia.TotalEntries)).FontSize(11).TextColor(pal.TextSecondary)
+							}
+						})
+					} else {
+						extName := defaultStr(resolvedMedia.Extractor, "yt-dlp")
+						ui.Row(c).Padding(6, 10).Radius(7).Background(pal.InputBg).Border(1, pal.Border).Gap(8).AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
+							ui.Text(c, i18n.Tf("add.media_detected", extName, resolvedMedia.Title)).FontSize(11).TextColor(pal.TextSecondary)
+							if resolvedMedia.HasSubtitles {
+								ui.Box(c).Padding(2, 7).Radius(999).Background(pal.AccentSoft).Children(func() {
+									ui.Text(c, i18n.T("add.media_subs_avail")).FontSize(10).FontWeight(600).TextColor(pal.Accent)
+								})
+							}
+						})
+					}
+				} else if resolvedErr != "" && resolvedURL == trimmedURL {
+					ui.Text(c, resolvedErr).FontSize(11).TextColor(pal.Warning)
 				}
 			})
 
@@ -1786,11 +1851,38 @@ func (a *App) renderAddModal(c *ui.Context, pal Palette) {
 					Radius(7)
 			})
 
+			// Subtitles option (shown for yt-dlp media URLs)
+			showYTDLPOptions := a.inputYTDLPFormat != "" || engine.IsLikelyYTDLPSiteURL(trimmedURL) || mediaMatch
+			if showYTDLPOptions {
+				ui.Column(c).Gap(6).Children(func() {
+					ui.Text(c, i18n.T("add.subtitles_label")).FontSize(12).FontWeight(600).TextColor(pal.TextSecondary)
+					ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+						if segmentOption(c, pal, i18n.T("add.subtitles_off"), !a.inputDownloadSubtitles) {
+							a.inputDownloadSubtitles = false
+						}
+						if segmentOption(c, pal, i18n.T("add.subtitles_on"), a.inputDownloadSubtitles) {
+							a.inputDownloadSubtitles = true
+							if strings.TrimSpace(a.inputSubtitleLangs) == "" {
+								a.inputSubtitleLangs = engine.DefaultSubtitleLangs
+							}
+						}
+						if a.inputDownloadSubtitles {
+							ui.TextInput(c, &a.inputSubtitleLangs).
+								Placeholder(i18n.T("add.subtitle_langs")).
+								Background(pal.InputBg).
+								Border(1, pal.Border).
+								Radius(7).
+								Grow(1)
+						}
+					})
+				})
+			}
+
 			// Segment Count Selector
 			ui.Column(c).Gap(6).Children(func() {
 				ui.Text(c, i18n.T("add.segments_label")).FontSize(12).FontWeight(600).TextColor(pal.TextSecondary)
 				ui.Row(c).Gap(8).Children(func() {
-					for _, seg := range []int{4, 8, 16} {
+					for _, seg := range []int{4, 8, 16, 32} {
 						if segmentOption(c, pal, i18n.Tf("add.connections", seg), a.inputSegments == seg) {
 							a.inputSegments = seg
 						}
@@ -1808,6 +1900,10 @@ func (a *App) renderAddModal(c *ui.Context, pal Palette) {
 			ui.Divider(c)
 
 			// Modal Footer
+			startLabel := i18n.T("add.start_download")
+			if mediaMatch && resolvedMedia.IsPlaylist && len(resolvedMedia.Entries) > 0 {
+				startLabel = i18n.Tf("add.start_playlist", len(resolvedMedia.Entries))
+			}
 			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 				ui.Spacer(c)
 				if toolbarButton(c, pal, nil, i18n.T("add.cancel"), false, false) {
@@ -1816,12 +1912,53 @@ func (a *App) renderAddModal(c *ui.Context, pal Palette) {
 				if toolbarButton(c, pal, iconClock, i18n.T("add.download_later"), false, false) {
 					a.submitAddDownload(false)
 				}
-				if primaryCTA(c, pal, iconDownload, i18n.T("add.start_download")) {
+				if primaryCTA(c, pal, iconDownload, startLabel) {
 					a.submitAddDownload(true)
 				}
 			})
 		})
 	})
+}
+
+func (a *App) clearMediaResolveState() {
+	a.mediaResolveMu.Lock()
+	a.mediaResolving = false
+	a.mediaResolveURL = ""
+	a.mediaResolveResult = nil
+	a.mediaResolveErr = ""
+	a.mediaResolveMu.Unlock()
+}
+
+func (a *App) startMediaResolve() {
+	rawURL := strings.TrimSpace(a.inputURL)
+	if rawURL == "" {
+		return
+	}
+	a.mediaResolveMu.Lock()
+	if a.mediaResolving {
+		a.mediaResolveMu.Unlock()
+		return
+	}
+	a.mediaResolving = true
+	a.mediaResolveURL = rawURL
+	a.mediaResolveResult = nil
+	a.mediaResolveErr = ""
+	a.mediaResolveMu.Unlock()
+
+	go func(targetURL string) {
+		res, err := engine.ResolveMedia(context.Background(), targetURL)
+		a.mediaResolveMu.Lock()
+		if a.mediaResolveURL == targetURL {
+			a.mediaResolving = false
+			if err != nil {
+				a.mediaResolveErr = err.Error()
+			} else {
+				a.mediaResolveResult = res
+			}
+		}
+		a.mediaResolveMu.Unlock()
+		a.invalidateUI()
+	}(rawURL)
 }
 
 func (a *App) submitAddDownload(autoStart bool) {
@@ -1832,29 +1969,93 @@ func (a *App) submitAddDownload(autoStart bool) {
 	}
 
 	segs := a.inputSegments
-	if segs < 1 || segs > 16 {
+	if segs < 1 || segs > engine.MaxSegmentConnections {
 		segs = a.engine.Config().DefaultSegments
 	}
 
+	subLangs := ""
+	if a.inputDownloadSubtitles {
+		validated, err := engine.ValidateSubtitleLangs(a.inputSubtitleLangs)
+		if err != nil {
+			a.addError = err.Error()
+			return
+		}
+		if validated == "" {
+			validated = engine.DefaultSubtitleLangs
+		}
+		subLangs = validated
+	}
+
+	ytdlpFmt := a.inputYTDLPFormat
+	if ytdlpFmt == "" && strings.TrimSpace(a.inputAudioURL) == "" && a.inputPlan == nil {
+		if engine.IsLikelyYTDLPSiteURL(rawURL) || a.inputDownloadSubtitles {
+			ytdlpFmt = engine.DefaultYTDLPFormat
+		}
+	}
+
+	// If the user analyzed a playlist, enqueue all resolved entries in batch.
+	a.mediaResolveMu.Lock()
+	resolvedMedia := a.mediaResolveResult
+	resolvedURL := a.mediaResolveURL
+	a.mediaResolveMu.Unlock()
+	if resolvedMedia != nil && resolvedURL == rawURL && resolvedMedia.IsPlaylist && len(resolvedMedia.Entries) > 0 {
+		if ytdlpFmt == "" {
+			ytdlpFmt = engine.DefaultYTDLPFormat
+		}
+		reqs := make([]engine.AddTaskRequest, 0, len(resolvedMedia.Entries))
+		for _, ent := range resolvedMedia.Entries {
+			name := ""
+			if strings.TrimSpace(ent.Title) != "" {
+				name = engine.SanitizeFilename(ent.Title) + ".mp4"
+			}
+			reqs = append(reqs, engine.AddTaskRequest{
+				URL:               ent.URL,
+				Category:          engine.CategoryVideo,
+				Filename:          name,
+				SaveDir:           strings.TrimSpace(a.inputSaveDir),
+				NumSegments:       segs,
+				YTDLPFormat:       ytdlpFmt,
+				DownloadSubtitles: a.inputDownloadSubtitles,
+				SubtitleLangs:     subLangs,
+				AutoStart:         autoStart,
+				StartPaused:       !autoStart,
+			})
+		}
+		added, err := a.engine.AddTasksBatch(reqs)
+		if err != nil {
+			a.addError = err.Error()
+			return
+		}
+		a.cancelPowerCountdown()
+		if len(added) > 0 {
+			a.selectedTaskID = added[0].ID
+		}
+		a.statusMessage = i18n.Tf("msg.playlist_added", len(added))
+		a.showAddModal = false
+		return
+	}
+
 	addReq := engine.AddTaskRequest{
-		URL:           rawURL,
-		AudioURL:      strings.TrimSpace(a.inputAudioURL),
-		Category:      a.inputCategory,
-		Filename:      strings.TrimSpace(a.inputFilename),
-		SaveDir:       strings.TrimSpace(a.inputSaveDir),
-		NumSegments:   segs,
-		TotalBytes:    a.inputEstimatedSize,
-		Referrer:      a.inputReferrer,
-		Cookies:       a.inputCookies,
-		Headers:       a.inputHeaders,
-		ConvertFormat: a.inputConvertFormat,
-		TargetFormat:  a.inputTargetFormat,
-		OutputFormat:  a.inputOutputFormat,
-		AudioBitrate:  a.inputAudioBitrate,
-		YTDLPFormat:   a.inputYTDLPFormat,
-		Plan:          a.inputPlan,
-		AutoStart:     autoStart,
-		StartPaused:   !autoStart,
+		URL:               rawURL,
+		AudioURL:          strings.TrimSpace(a.inputAudioURL),
+		Category:          a.inputCategory,
+		Filename:          strings.TrimSpace(a.inputFilename),
+		SaveDir:           strings.TrimSpace(a.inputSaveDir),
+		NumSegments:       segs,
+		TotalBytes:        a.inputEstimatedSize,
+		Referrer:          a.inputReferrer,
+		Cookies:           a.inputCookies,
+		Headers:           a.inputHeaders,
+		ConvertFormat:     a.inputConvertFormat,
+		TargetFormat:      a.inputTargetFormat,
+		OutputFormat:      a.inputOutputFormat,
+		AudioBitrate:      a.inputAudioBitrate,
+		YTDLPFormat:       ytdlpFmt,
+		DownloadSubtitles: a.inputDownloadSubtitles,
+		SubtitleLangs:     subLangs,
+		Plan:              a.inputPlan,
+		AutoStart:         autoStart,
+		StartPaused:       !autoStart,
 	}
 
 	task, dup, err := a.engine.AddTaskOrFindDuplicate(addReq)
@@ -2091,7 +2292,7 @@ func (a *App) renderSettingsDownloadsTab(c *ui.Context, pal Palette) {
 	ui.Column(c).Gap(6).Children(func() {
 		ui.Text(c, i18n.T("settings.default_segments")).FontSize(12).FontWeight(600).TextColor(pal.TextSecondary)
 		ui.Row(c).Gap(8).Children(func() {
-			for _, seg := range []int{4, 8, 16} {
+			for _, seg := range []int{4, 8, 16, 32} {
 				if segmentOption(c, pal, i18n.Tf("add.connections", seg), a.settingSegments == seg) {
 					a.settingSegments = seg
 				}
@@ -2861,8 +3062,8 @@ func (a *App) saveSettings() {
 		maxC = 3
 	}
 	segs := a.settingSegments
-	if segs < 1 || segs > 16 {
-		segs = 8
+	if segs < 1 || segs > engine.MaxSegmentConnections {
+		segs = engine.DefaultSegmentConnections
 	}
 	retries, err := strconv.Atoi(strings.TrimSpace(a.settingMaxRetries))
 	if err != nil || retries < 0 {

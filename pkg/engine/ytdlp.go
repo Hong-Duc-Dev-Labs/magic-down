@@ -52,21 +52,50 @@ type YouTubeStreamOption struct {
 	HasAudio     bool   `json:"hasAudio"`
 }
 
-// YouTubeResolveResult holds resolved metadata and downloadable formats for a YouTube video.
+const (
+	// DefaultYTDLPFormat is the default yt-dlp format selector for video+audio MP4 downloads.
+	DefaultYTDLPFormat = "bestvideo[ext=mp4]+bestaudio[ext=m4a]/bestvideo+bestaudio/best"
+	// DefaultSubtitleLangs is the default subtitle language priority list.
+	DefaultSubtitleLangs = "vi,en"
+	// MaxPlaylistEntries caps how many entries ResolveMedia expands from a single playlist
+	// to prevent accidental thousands-of-requests queue explosions.
+	MaxPlaylistEntries = 50
+)
+
+// YTDLPPlaylistEntry represents a single item inside a playlist resolved via
+// `yt-dlp --flat-playlist --dump-single-json`.
+type YTDLPPlaylistEntry struct {
+	ID        string `json:"id"`
+	URL       string `json:"url"`
+	Title     string `json:"title"`
+	Duration  int    `json:"duration,omitempty"`
+	Thumbnail string `json:"thumbnail,omitempty"`
+}
+
+// YouTubeResolveResult holds resolved metadata and downloadable formats for a
+// YouTube or multi-site yt-dlp video/playlist.
 type YouTubeResolveResult struct {
-	VideoID     string                `json:"videoId"`
-	URL         string                `json:"url"`
-	Title       string                `json:"title"`
-	Thumbnail   string                `json:"thumbnail,omitempty"`
-	Duration    int                   `json:"duration,omitempty"`
-	IsLive      bool                  `json:"isLive,omitempty"`
-	Variants    []YouTubeStreamOption `json:"variants"`
-	MP3Variants []YouTubeStreamOption `json:"mp3Variants"`
+	VideoID       string                `json:"videoId"`
+	URL           string                `json:"url"`
+	Title         string                `json:"title"`
+	Thumbnail     string                `json:"thumbnail,omitempty"`
+	Duration      int                   `json:"duration,omitempty"`
+	IsLive        bool                  `json:"isLive,omitempty"`
+	Extractor     string                `json:"extractor,omitempty"`
+	IsPlaylist    bool                  `json:"isPlaylist,omitempty"`
+	Entries       []YTDLPPlaylistEntry  `json:"entries,omitempty"`
+	TotalEntries  int                   `json:"totalEntries,omitempty"`
+	Truncated     bool                  `json:"truncated,omitempty"`
+	HasSubtitles  bool                  `json:"hasSubtitles,omitempty"`
+	SubtitleLangs []string              `json:"subtitleLangs,omitempty"`
+	Variants      []YouTubeStreamOption `json:"variants"`
+	MP3Variants   []YouTubeStreamOption `json:"mp3Variants"`
 }
 
 var (
-	ytVideoIDRegex   = regexp.MustCompile(`^[A-Za-z0-9_-]{6,20}$`)
-	ytdlpFormatRegex = regexp.MustCompile(`^[A-Za-z0-9_+\[\]<>=./,-]{1,120}$`)
+	ytVideoIDRegex    = regexp.MustCompile(`^[A-Za-z0-9_-]{6,20}$`)
+	ytdlpFormatRegex  = regexp.MustCompile(`^[A-Za-z0-9_+\[\]<>=./,-]{1,120}$`)
+	subtitleLangRegex = regexp.MustCompile(`^[A-Za-z0-9_,-]{1,64}$`)
 
 	ytdlpLocator = findYTDLPDefault
 
@@ -137,6 +166,134 @@ func ValidateYTDLPFormat(format string) (string, error) {
 		return "", fmt.Errorf("invalid ytdlp format selector: %q", format)
 	}
 	return clean, nil
+}
+
+// ValidateSubtitleLangs ensures a yt-dlp --sub-langs value (e.g. "vi,en" or "all")
+// is safe and free of shell/flag injection characters.
+func ValidateSubtitleLangs(langs string) (string, error) {
+	clean := strings.TrimSpace(langs)
+	if clean == "" {
+		return "", nil
+	}
+	if strings.HasPrefix(clean, "-") || !subtitleLangRegex.MatchString(clean) {
+		return "", fmt.Errorf("invalid subtitle language selector: %q", langs)
+	}
+	return clean, nil
+}
+
+// ValidateYTDLPURL validates any HTTP/HTTPS URL intended for yt-dlp (covering
+// YouTube, TikTok, Instagram, Twitch, Vimeo, and 1,800+ supported sites).
+func ValidateYTDLPURL(raw string) (canonicalURL string, host string, err error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return "", "", errors.New("empty URL")
+	}
+	if strings.HasPrefix(trimmed, "-") || strings.ContainsAny(trimmed, "\r\n\x00") {
+		return "", "", errors.New("invalid URL")
+	}
+	u, parseErr := url.Parse(trimmed)
+	if parseErr != nil {
+		return "", "", fmt.Errorf("invalid URL: %w", parseErr)
+	}
+	scheme := strings.ToLower(u.Scheme)
+	if scheme != "http" && scheme != "https" {
+		return "", "", fmt.Errorf("unsupported URL scheme: %q", u.Scheme)
+	}
+	h := strings.ToLower(strings.TrimSpace(u.Hostname()))
+	if h == "" {
+		return "", "", errors.New("URL missing host")
+	}
+	// Preserve playlist URLs (e.g. youtube.com/playlist?list=... or watch?v=...&list=...)
+	// without stripping the list query parameter; canonicalize standalone YouTube videos.
+	if u.Query().Get("list") == "" {
+		if ytURL, _, ytErr := ValidateYouTubeURL(trimmed); ytErr == nil {
+			return ytURL, h, nil
+		}
+	}
+	return trimmed, h, nil
+}
+
+func hostMatchesDomain(host, domain string) bool {
+	return host == domain || strings.HasSuffix(host, "."+domain)
+}
+
+// IsNativeParserHost reports whether rawURL belongs to a site that already has
+// a fast native parser in MagicDown's browser extension (Bilibili, Weibo,
+// Douyin, X/Twitter, Facebook).
+func IsNativeParserHost(rawURL string) bool {
+	u, err := url.Parse(strings.TrimSpace(rawURL))
+	if err != nil {
+		return false
+	}
+	h := strings.ToLower(u.Hostname())
+	if h == "" {
+		return false
+	}
+	nativeDomains := []string{
+		"bilibili.com", "b23.tv",
+		"weibo.com", "weibo.cn",
+		"douyin.com", "iesdouyin.com",
+		"x.com", "twitter.com",
+		"facebook.com", "fb.watch", "fb.com",
+	}
+	for _, d := range nativeDomains {
+		if hostMatchesDomain(h, d) {
+			return true
+		}
+	}
+	return false
+}
+
+// IsLikelyYTDLPSiteURL reports whether rawURL points to a well-known video/media
+// page supported by yt-dlp (YouTube, TikTok, Instagram, Twitch, Vimeo, etc.),
+// while explicitly excluding direct file downloads and native-parser sites.
+func IsLikelyYTDLPSiteURL(rawURL string) bool {
+	trimmed := strings.TrimSpace(rawURL)
+	u, err := url.Parse(trimmed)
+	if err != nil {
+		return false
+	}
+	scheme := strings.ToLower(u.Scheme)
+	if scheme != "http" && scheme != "https" {
+		return false
+	}
+	h := strings.ToLower(u.Hostname())
+	if h == "" || IsNativeParserHost(trimmed) {
+		return false
+	}
+	ext := strings.ToLower(filepath.Ext(u.Path))
+	switch ext {
+	case ".mp4", ".mkv", ".webm", ".mov", ".avi", ".flv", ".wmv",
+		".mp3", ".m4a", ".flac", ".wav", ".ogg", ".opus", ".aac",
+		".zip", ".rar", ".7z", ".tar", ".gz", ".bz2", ".xz",
+		".exe", ".msi", ".dmg", ".iso", ".apk", ".pdf",
+		".png", ".jpg", ".jpeg", ".webp", ".gif", ".svg",
+		".m3u8", ".mpd", ".ts", ".m4s":
+		return false
+	}
+	ytdlpDomains := []string{
+		"youtube.com", "youtu.be", "youtube-nocookie.com",
+		"tiktok.com",
+		"instagram.com",
+		"twitch.tv",
+		"vimeo.com",
+		"dailymotion.com", "dai.ly",
+		"reddit.com", "v.redd.it",
+		"soundcloud.com",
+		"rumble.com",
+		"kick.com",
+		"bandcamp.com",
+		"streamable.com",
+		"loom.com",
+		"pinterest.com", "pin.it",
+		"ted.com",
+	}
+	for _, d := range ytdlpDomains {
+		if hostMatchesDomain(h, d) {
+			return true
+		}
+	}
+	return false
 }
 
 // ValidateYouTubeURL strictly validates a YouTube URL and returns its canonical
@@ -230,6 +387,14 @@ func cloneYouTubeResolveResult(in *YouTubeResolveResult) *YouTubeResolveResult {
 		cp.MP3Variants = make([]YouTubeStreamOption, len(in.MP3Variants))
 		copy(cp.MP3Variants, in.MP3Variants)
 	}
+	if len(in.Entries) > 0 {
+		cp.Entries = make([]YTDLPPlaylistEntry, len(in.Entries))
+		copy(cp.Entries, in.Entries)
+	}
+	if len(in.SubtitleLangs) > 0 {
+		cp.SubtitleLangs = make([]string, len(in.SubtitleLangs))
+		copy(cp.SubtitleLangs, in.SubtitleLangs)
+	}
 	return &cp
 }
 
@@ -292,21 +457,88 @@ type ytdlpFormatJSON struct {
 	ABR            float64 `json:"abr"`
 }
 
-type ytdlpInfoJSON struct {
-	ID        string            `json:"id"`
-	Title     string            `json:"title"`
-	Thumbnail string            `json:"thumbnail"`
-	Duration  float64           `json:"duration"`
-	IsLive    bool              `json:"is_live"`
-	Formats   []ytdlpFormatJSON `json:"formats"`
+type ytdlpPlaylistEntryJSON struct {
+	ID         string  `json:"id"`
+	URL        string  `json:"url"`
+	WebpageURL string  `json:"webpage_url"`
+	Title      string  `json:"title"`
+	Duration   float64 `json:"duration"`
+	Thumbnail  string  `json:"thumbnail"`
 }
 
-// ParseYTDLPInfoJSON converts `yt-dlp --dump-single-json` output into a clean,
-// deduplicated list of MP4 video qualities and MP3 audio presets.
+type ytdlpInfoJSON struct {
+	Type              string                       `json:"_type"`
+	ID                string                       `json:"id"`
+	Title             string                       `json:"title"`
+	Thumbnail         string                       `json:"thumbnail"`
+	Duration          float64                      `json:"duration"`
+	IsLive            bool                         `json:"is_live"`
+	Extractor         string                       `json:"extractor"`
+	ExtractorKey      string                       `json:"extractor_key"`
+	WebpageURL        string                       `json:"webpage_url"`
+	Formats           []ytdlpFormatJSON            `json:"formats"`
+	Entries           []ytdlpPlaylistEntryJSON     `json:"entries"`
+	Subtitles         map[string]json.RawMessage   `json:"subtitles"`
+	AutomaticCaptions map[string]json.RawMessage   `json:"automatic_captions"`
+}
+
+func isYouTubeExtractorOrURL(extractor, rawURL string) bool {
+	if strings.Contains(strings.ToLower(extractor), "youtube") {
+		return true
+	}
+	if u, err := url.Parse(rawURL); err == nil {
+		h := strings.ToLower(u.Hostname())
+		return hostMatchesDomain(h, "youtube.com") || hostMatchesDomain(h, "youtu.be") || hostMatchesDomain(h, "youtube-nocookie.com")
+	}
+	return false
+}
+
+func extractSubtitleLangs(subs, autoSubs map[string]json.RawMessage) []string {
+	seen := make(map[string]struct{}, len(subs)+len(autoSubs))
+	for k := range subs {
+		if lang := strings.TrimSpace(k); lang != "" {
+			seen[lang] = struct{}{}
+		}
+	}
+	for k := range autoSubs {
+		if lang := strings.TrimSpace(k); lang != "" {
+			seen[lang] = struct{}{}
+		}
+	}
+	if len(seen) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(seen))
+	for k := range seen {
+		out = append(out, k)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// ParseYTDLPInfoJSON converts `yt-dlp --dump-single-json` (or `--flat-playlist -J`)
+// output into a clean, deduplicated list of MP4 video qualities, MP3 audio presets,
+// subtitle metadata, or playlist entries.
 func ParseYTDLPInfoJSON(rawJSON []byte, canonicalURL, fallbackVideoID string) (*YouTubeResolveResult, error) {
 	var info ytdlpInfoJSON
 	if err := json.Unmarshal(rawJSON, &info); err != nil {
 		return nil, fmt.Errorf("failed to parse yt-dlp metadata: %w", err)
+	}
+
+	extractor := strings.TrimSpace(info.ExtractorKey)
+	if extractor == "" {
+		extractor = strings.TrimSpace(info.Extractor)
+	}
+	isYT := isYouTubeExtractorOrURL(extractor, canonicalURL)
+	source := strings.ToLower(extractor)
+	if isYT {
+		source = "youtube"
+	} else if source == "" {
+		if u, err := url.Parse(canonicalURL); err == nil && u.Hostname() != "" {
+			source = strings.ToLower(u.Hostname())
+		} else {
+			source = "ytdlp"
+		}
 	}
 
 	videoID := strings.TrimSpace(info.ID)
@@ -315,8 +547,62 @@ func ParseYTDLPInfoJSON(rawJSON []byte, canonicalURL, fallbackVideoID string) (*
 	}
 	title := strings.TrimSpace(info.Title)
 	if title == "" {
-		title = "YouTube Video"
+		if isYT {
+			title = "YouTube Video"
+		} else {
+			title = "Video"
+		}
 	}
+
+	// Playlist handling (`_type == "playlist"` or flat-playlist entries with no formats)
+	if strings.EqualFold(info.Type, "playlist") || (len(info.Entries) > 0 && len(info.Formats) == 0) {
+		entries := make([]YTDLPPlaylistEntry, 0, len(info.Entries))
+		totalValid := 0
+		for _, ent := range info.Entries {
+			itemURL := strings.TrimSpace(ent.WebpageURL)
+			if !strings.HasPrefix(itemURL, "http://") && !strings.HasPrefix(itemURL, "https://") {
+				itemURL = strings.TrimSpace(ent.URL)
+			}
+			if !strings.HasPrefix(itemURL, "http://") && !strings.HasPrefix(itemURL, "https://") {
+				if id := strings.TrimSpace(ent.ID); id != "" && isYT && ytVideoIDRegex.MatchString(id) {
+					itemURL = "https://www.youtube.com/watch?v=" + id
+				} else {
+					continue
+				}
+			}
+			totalValid++
+			if len(entries) >= MaxPlaylistEntries {
+				continue
+			}
+			itemTitle := strings.TrimSpace(ent.Title)
+			if itemTitle == "" {
+				itemTitle = fmt.Sprintf("Item %d", totalValid)
+			}
+			entries = append(entries, YTDLPPlaylistEntry{
+				ID:        strings.TrimSpace(ent.ID),
+				URL:       itemURL,
+				Title:     itemTitle,
+				Duration:  int(math.Round(ent.Duration)),
+				Thumbnail: strings.TrimSpace(ent.Thumbnail),
+			})
+		}
+		if title == "Video" || title == "YouTube Video" {
+			title = "Playlist"
+		}
+		return &YouTubeResolveResult{
+			VideoID:      videoID,
+			URL:          canonicalURL,
+			Title:        title,
+			Thumbnail:    strings.TrimSpace(info.Thumbnail),
+			Extractor:    extractor,
+			IsPlaylist:   true,
+			Entries:      entries,
+			TotalEntries: totalValid,
+			Truncated:    totalValid > MaxPlaylistEntries,
+		}, nil
+	}
+
+	subLangs := extractSubtitleLangs(info.Subtitles, info.AutomaticCaptions)
 
 	// Find best audio size estimate for muxed size display.
 	var bestAudioSize int64
@@ -406,7 +692,7 @@ func ParseYTDLPInfoJSON(rawJSON []byte, canonicalURL, fallbackVideoID string) (*
 			Format:       "MP4",
 			Ext:          "mp4",
 			StreamType:   "muxed",
-			Source:       "youtube",
+			Source:       source,
 			Title:        title,
 			YTDLPFormat:  selector,
 			TargetFormat: "mp4",
@@ -423,9 +709,9 @@ func ParseYTDLPInfoJSON(rawJSON []byte, canonicalURL, fallbackVideoID string) (*
 			Format:       "MP4",
 			Ext:          "mp4",
 			StreamType:   "muxed",
-			Source:       "youtube",
+			Source:       source,
 			Title:        title,
-			YTDLPFormat:  "bestvideo[ext=mp4]+bestaudio[ext=m4a]/bestvideo+bestaudio/best",
+			YTDLPFormat:  DefaultYTDLPFormat,
 			TargetFormat: "mp4",
 			HasVideo:     true,
 			HasAudio:     true,
@@ -448,7 +734,7 @@ func ParseYTDLPInfoJSON(rawJSON []byte, canonicalURL, fallbackVideoID string) (*
 			Format:       "MP3",
 			Ext:          "mp3",
 			StreamType:   "audio-mp3",
-			Source:       "youtube",
+			Source:       source,
 			Title:        title,
 			YTDLPFormat:  "bestaudio/best",
 			OutputFormat: "mp3",
@@ -459,19 +745,22 @@ func ParseYTDLPInfoJSON(rawJSON []byte, canonicalURL, fallbackVideoID string) (*
 	}
 
 	thumb := strings.TrimSpace(info.Thumbnail)
-	if thumb == "" && videoID != "" {
+	if thumb == "" && isYT && videoID != "" {
 		thumb = fmt.Sprintf("https://i.ytimg.com/vi/%s/maxresdefault.jpg", videoID)
 	}
 
 	return &YouTubeResolveResult{
-		VideoID:     videoID,
-		URL:         canonicalURL,
-		Title:       title,
-		Thumbnail:   thumb,
-		Duration:    int(math.Round(info.Duration)),
-		IsLive:      info.IsLive,
-		Variants:    variants,
-		MP3Variants: mp3Variants,
+		VideoID:       videoID,
+		URL:           canonicalURL,
+		Title:         title,
+		Thumbnail:     thumb,
+		Duration:      int(math.Round(info.Duration)),
+		IsLive:        info.IsLive,
+		Extractor:     extractor,
+		HasSubtitles:  len(subLangs) > 0,
+		SubtitleLangs: subLangs,
+		Variants:      variants,
+		MP3Variants:   mp3Variants,
 	}, nil
 }
 
@@ -517,6 +806,58 @@ func ResolveYouTube(ctx context.Context, rawURL string) (*YouTubeResolveResult, 
 		return nil, err
 	}
 	putCachedYouTubeResolve(videoID, res)
+	return res, nil
+}
+
+// ResolveMedia resolves any yt-dlp supported URL (YouTube, TikTok, Instagram,
+// Twitch, Vimeo, playlists, and 1,800+ other sites) via `yt-dlp --flat-playlist
+// --dump-single-json`.
+func ResolveMedia(ctx context.Context, rawURL string) (*YouTubeResolveResult, error) {
+	canonicalURL, _, err := ValidateYTDLPURL(rawURL)
+	if err != nil {
+		return nil, err
+	}
+
+	cacheKey := "media:" + canonicalURL
+	if cached := getCachedYouTubeResolve(cacheKey); cached != nil {
+		return cached, nil
+	}
+
+	ytdlpPath, err := FindYTDLP()
+	if err != nil {
+		return nil, err
+	}
+
+	if _, hasDeadline := ctx.Deadline(); !hasDeadline {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, 30*time.Second)
+		defer cancel()
+	}
+
+	args := []string{
+		"--flat-playlist",
+		"--dump-single-json",
+		"--no-warnings",
+		"--skip-download",
+		"--",
+		canonicalURL,
+	}
+
+	out, err := ytdlpJSONRunner(ctx, ytdlpPath, args)
+	if err != nil {
+		return nil, fmt.Errorf("yt-dlp resolve failed: %w", err)
+	}
+
+	fallbackID := ""
+	if _, ytID, ytErr := ValidateYouTubeURL(canonicalURL); ytErr == nil {
+		fallbackID = ytID
+	}
+
+	res, err := ParseYTDLPInfoJSON(out, canonicalURL, fallbackID)
+	if err != nil {
+		return nil, err
+	}
+	putCachedYouTubeResolve(cacheKey, res)
 	return res, nil
 }
 
@@ -642,20 +983,32 @@ func runYTDLPProcessDefault(ctx context.Context, ytdlpPath string, args []string
 	return nil
 }
 
-// runYTDLPDownload downloads a YouTube video or MP3 audio track using yt-dlp
-// (+ ffmpeg for muxing/MP3 extraction), reporting real-time progress, speed,
-// and status, and cleaning up temporary files on cancel or failure.
+func isSubtitleExt(ext string) bool {
+	switch strings.ToLower(ext) {
+	case ".srt", ".vtt", ".ass", ".ssa", ".lrc", ".ttml", ".srv1", ".srv2", ".srv3", ".json3":
+		return true
+	default:
+		return false
+	}
+}
+
+// runYTDLPDownload downloads a YouTube or multi-site video/audio track using
+// yt-dlp (+ ffmpeg for muxing/MP3 extraction, and optional sidecar subtitles),
+// reporting real-time progress, speed, and status, and cleaning up temporary
+// files on cancel or failure.
 func (t *Task) runYTDLPDownload(ctx context.Context, onUpdate func(*Task)) error {
 	t.mu.RLock()
 	rawURL := t.URL
 	ytdlpFormat := t.YTDLPFormat
 	outputFmt := t.OutputFormat
 	audioBitrate := t.AudioBitrate
+	downloadSubs := t.DownloadSubtitles
+	subLangs := t.SubtitleLangs
 	savePath := t.SavePath
 	partPath := t.PartPath
 	t.mu.RUnlock()
 
-	canonicalURL, _, err := ValidateYouTubeURL(rawURL)
+	canonicalURL, _, err := ValidateYTDLPURL(rawURL)
 	if err != nil {
 		t.fail(err.Error(), onUpdate)
 		return err
@@ -666,7 +1019,15 @@ func (t *Task) runYTDLPDownload(ctx context.Context, onUpdate func(*Task)) error
 		return err
 	}
 	if safeFormat == "" {
-		safeFormat = "bestvideo[ext=mp4]+bestaudio[ext=m4a]/bestvideo+bestaudio/best"
+		safeFormat = DefaultYTDLPFormat
+	}
+	safeSubLangs, err := ValidateSubtitleLangs(subLangs)
+	if err != nil {
+		t.fail(err.Error(), onUpdate)
+		return err
+	}
+	if downloadSubs && safeSubLangs == "" {
+		safeSubLangs = DefaultSubtitleLangs
 	}
 
 	ytdlpPath, err := FindYTDLP()
@@ -722,6 +1083,14 @@ func (t *Task) runYTDLPDownload(ctx context.Context, onUpdate func(*Task)) error
 		)
 	} else {
 		args = append(args, "--merge-output-format", "mp4")
+		if downloadSubs {
+			args = append(args,
+				"--write-subs",
+				"--write-auto-subs",
+				"--sub-langs", safeSubLangs,
+				"--sub-format", "srt/vtt/best",
+			)
+		}
 	}
 
 	args = append(args, "--", canonicalURL)
@@ -790,7 +1159,7 @@ func (t *Task) runYTDLPDownload(ctx context.Context, onUpdate func(*Task)) error
 	}
 	producedPath := filepath.Join(tmpDir, "output"+expectedExt)
 	if _, statErr := os.Stat(producedPath); statErr != nil {
-		// Fall back to any non-part file created in tmpDir.
+		// Fall back to any non-part, non-subtitle file created in tmpDir.
 		entries, readErr := os.ReadDir(tmpDir)
 		if readErr == nil {
 			for _, ent := range entries {
@@ -798,7 +1167,7 @@ func (t *Task) runYTDLPDownload(ctx context.Context, onUpdate func(*Task)) error
 					continue
 				}
 				name := ent.Name()
-				if strings.HasSuffix(name, ".part") || strings.HasSuffix(name, ".ytdl") {
+				if strings.HasSuffix(name, ".part") || strings.HasSuffix(name, ".ytdl") || isSubtitleExt(filepath.Ext(name)) {
 					continue
 				}
 				producedPath = filepath.Join(tmpDir, name)
@@ -818,6 +1187,29 @@ func (t *Task) runYTDLPDownload(ctx context.Context, onUpdate func(*Task)) error
 	if err := os.Rename(producedPath, savePath); err != nil {
 		t.fail(fmt.Sprintf("failed to save yt-dlp output: %v", err), onUpdate)
 		return err
+	}
+
+	// Move any downloaded sidecar subtitle files (e.g. output.vi.srt) alongside savePath.
+	if downloadSubs && !isMP3 {
+		baseNoExt := strings.TrimSuffix(savePath, filepath.Ext(savePath))
+		if entries, readErr := os.ReadDir(tmpDir); readErr == nil {
+			for _, ent := range entries {
+				if ent.IsDir() {
+					continue
+				}
+				name := ent.Name()
+				if !isSubtitleExt(filepath.Ext(name)) {
+					continue
+				}
+				suffix := strings.TrimPrefix(name, "output")
+				if suffix == "" || suffix == name {
+					suffix = "." + name
+				}
+				destSub := baseNoExt + suffix
+				_ = os.Remove(destSub)
+				_ = os.Rename(filepath.Join(tmpDir, name), destSub)
+			}
+		}
 	}
 
 	finalSize := info.Size()

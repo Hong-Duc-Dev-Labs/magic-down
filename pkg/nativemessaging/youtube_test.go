@@ -88,3 +88,57 @@ func TestHandleMessage_ResolveYouTubeForwardsToIPC(t *testing.T) {
 		t.Fatalf("unexpected resolve_youtube response: %+v", resp)
 	}
 }
+
+func TestHandleMessage_ResolveMediaForwardsMultiSiteToIPC(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/status":
+			_ = json.NewEncoder(w).Encode(ipc.StatusResponse{
+				Status: "ok",
+				App:    "MagicDown",
+			})
+		case "/media/resolve":
+			_ = json.NewEncoder(w).Encode(ipc.ResolveYouTubeResponse{
+				Success: true,
+				YouTube: &engine.YouTubeResolveResult{
+					VideoID:   "76979871",
+					URL:       "https://vimeo.com/76979871",
+					Title:     "Vimeo Demo",
+					Extractor: "Vimeo",
+					Variants: []engine.YouTubeStreamOption{
+						{
+							URL:         "https://vimeo.com/76979871",
+							Quality:     "1080p",
+							Format:      "MP4",
+							Ext:         "mp4",
+							YTDLPFormat: engine.DefaultYTDLPFormat,
+						},
+					},
+				},
+			})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	parts := strings.Split(srv.URL, ":")
+	port, _ := strconv.Atoi(parts[len(parts)-1])
+	handler := NewHandler(ipc.NewClient(port))
+
+	req, _ := json.Marshal(InboundMessage{
+		Action: "resolve_media",
+		URL:    "https://vimeo.com/76979871",
+	})
+	rawResp, err := handler.HandleMessage(req)
+	if err != nil {
+		t.Fatalf("HandleMessage error: %v", err)
+	}
+	var resp OutboundMessage
+	if err := json.Unmarshal(rawResp, &resp); err != nil {
+		t.Fatalf("unmarshal response: %v", err)
+	}
+	if !resp.Success || resp.YouTube == nil || resp.YouTube.Extractor != "Vimeo" {
+		t.Fatalf("unexpected resolve_media response: %+v", resp)
+	}
+}
