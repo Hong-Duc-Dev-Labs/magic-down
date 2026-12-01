@@ -501,3 +501,47 @@ func TestToastDispatchToUIThreadRaceFree(t *testing.T) {
 			toastWin.showInactive.Load(), mainWin.shown.Load(), app.IsInTray())
 	}
 }
+
+func TestToastPopupPreserves32SegmentsAndSubtitles(t *testing.T) {
+	tempDir := t.TempDir()
+	cfg := engine.DefaultConfig(tempDir, filepath.Join(tempDir, "state.json"))
+	cfg.DefaultSegments = 32
+	cfg.OnboardingCompleted = true
+	eng, err := engine.NewEngine(cfg)
+	if err != nil {
+		t.Fatalf("NewEngine failed: %v", err)
+	}
+	defer eng.Close()
+
+	app := NewApp(eng, nil)
+	toastWin := &mockToastWindowController{}
+	app.SetToastWindowController(toastWin)
+	app.SetToastWorkAreaProvider(func() ToastRect {
+		return ToastRect{X: 0, Y: 0, Width: 1920, Height: 1040}
+	})
+
+	app.openIncomingToastOnUIThread(ipc.AddDownloadRequest{
+		URL:               "https://vimeo.com/76979871",
+		Filename:          "vimeo_32_subs.mp4",
+		YTDLPFormat:       engine.DefaultYTDLPFormat,
+		DownloadSubtitles: true,
+		SubtitleLangs:     "vi,en",
+	}, toastWin)
+
+	if app.toastIncoming == nil || app.toastIncoming.segments != 32 {
+		t.Fatalf("expected toastIncoming.segments=32, got %+v", app.toastIncoming)
+	}
+	app.submitToastIncomingDownload(false)
+
+	tasks := eng.GetTasks()
+	if len(tasks) != 1 {
+		t.Fatalf("expected 1 task queued, got %d", len(tasks))
+	}
+	task := tasks[0]
+	if task.NumSegments != 32 {
+		t.Fatalf("expected task.NumSegments=32, got %d", task.NumSegments)
+	}
+	if !task.DownloadSubtitles || task.SubtitleLangs != "vi,en" {
+		t.Fatalf("expected DownloadSubtitles=true and SubtitleLangs=vi,en, got %v / %q", task.DownloadSubtitles, task.SubtitleLangs)
+	}
+}

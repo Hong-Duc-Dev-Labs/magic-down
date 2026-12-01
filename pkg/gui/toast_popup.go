@@ -68,10 +68,12 @@ type toastIncomingState struct {
 	headers        map[string]string
 	convertFormat  string
 	targetFormat   string
-	outputFormat   string
-	audioBitrate   string
-	ytdlpFormat    string
-	estimatedSize  int64
+	outputFormat      string
+	audioBitrate      string
+	ytdlpFormat       string
+	downloadSubtitles bool
+	subtitleLangs     string
+	estimatedSize     int64
 	plan           *engine.DownloadPlan
 	filename       string
 	category       string
@@ -317,10 +319,10 @@ func (a *App) resolveIncomingRequest(req ipc.AddDownloadRequest) (rawURL, audioU
 		saveDir = engine.ResolveSaveDir(cfg.DownloadDir, cat, cfg.AutoCategorize)
 	}
 	segs = req.NumSegments
-	if segs != 4 && segs != 8 && segs != 16 {
+	if segs != 4 && segs != 8 && segs != 16 && segs != 32 {
 		segs = cfg.DefaultSegments
-		if segs != 4 && segs != 8 && segs != 16 {
-			segs = 8
+		if segs != 4 && segs != 8 && segs != 16 && segs != 32 {
+			segs = engine.DefaultSegmentConnections
 		}
 	}
 	if filename != "" {
@@ -347,12 +349,14 @@ func (a *App) openIncomingToastOnUIThread(req ipc.AddDownloadRequest, ctrl Toast
 			Headers:       req.Headers,
 			ConvertFormat: req.ConvertFormat,
 			TargetFormat:  req.TargetFormat,
-			OutputFormat:  req.OutputFormat,
-			AudioBitrate:  req.AudioBitrate,
-			YTDLPFormat:   req.YTDLPFormat,
-			Plan:          parsedPlan,
-			AutoStart:     autoStart,
-			StartPaused:   !autoStart,
+			OutputFormat:      req.OutputFormat,
+			AudioBitrate:      req.AudioBitrate,
+			YTDLPFormat:       req.YTDLPFormat,
+			DownloadSubtitles: req.DownloadSubtitles,
+			SubtitleLangs:     req.SubtitleLangs,
+			Plan:              parsedPlan,
+			AutoStart:         autoStart,
+			StartPaused:       !autoStart,
 		}
 		a.toastKind = toastKindDuplicate
 		a.toastDupTask = dup
@@ -366,17 +370,19 @@ func (a *App) openIncomingToastOnUIThread(req ipc.AddDownloadRequest, ctrl Toast
 	a.toastDupTask = nil
 	a.toastDupReq = nil
 	a.toastIncoming = &toastIncomingState{
-		url:            rawURL,
-		audioURL:       audioURL,
-		referrer:       req.Referrer,
-		cookies:        req.Cookies,
-		headers:        req.Headers,
-		convertFormat:  req.ConvertFormat,
-		targetFormat:   req.TargetFormat,
-		outputFormat:   req.OutputFormat,
-		audioBitrate:   req.AudioBitrate,
-		ytdlpFormat:    req.YTDLPFormat,
-		estimatedSize:  estimatedSize,
+		url:               rawURL,
+		audioURL:          audioURL,
+		referrer:          req.Referrer,
+		cookies:           req.Cookies,
+		headers:           req.Headers,
+		convertFormat:     req.ConvertFormat,
+		targetFormat:      req.TargetFormat,
+		outputFormat:      req.OutputFormat,
+		audioBitrate:      req.AudioBitrate,
+		ytdlpFormat:       req.YTDLPFormat,
+		downloadSubtitles: req.DownloadSubtitles,
+		subtitleLangs:     req.SubtitleLangs,
+		estimatedSize:     estimatedSize,
 		plan:           parsedPlan,
 		filename:       filename,
 		category:       cat,
@@ -483,28 +489,30 @@ func (a *App) submitToastIncomingDownload(autoStart bool) {
 		return
 	}
 	segs := st.segments
-	if segs < 1 || segs > 16 {
+	if segs < 1 || segs > engine.MaxSegmentConnections {
 		segs = a.engine.Config().DefaultSegments
 	}
 	addReq := engine.AddTaskRequest{
-		URL:           rawURL,
-		AudioURL:      strings.TrimSpace(st.audioURL),
-		Category:      st.category,
-		Filename:      strings.TrimSpace(st.filename),
-		SaveDir:       strings.TrimSpace(st.saveDir),
-		NumSegments:   segs,
-		TotalBytes:    st.estimatedSize,
-		Referrer:      st.referrer,
-		Cookies:       st.cookies,
-		Headers:       st.headers,
-		ConvertFormat: st.convertFormat,
-		TargetFormat:  st.targetFormat,
-		OutputFormat:  st.outputFormat,
-		AudioBitrate:  st.audioBitrate,
-		YTDLPFormat:   st.ytdlpFormat,
-		Plan:          st.plan,
-		AutoStart:     autoStart,
-		StartPaused:   !autoStart,
+		URL:               rawURL,
+		AudioURL:          strings.TrimSpace(st.audioURL),
+		Category:          st.category,
+		Filename:          strings.TrimSpace(st.filename),
+		SaveDir:           strings.TrimSpace(st.saveDir),
+		NumSegments:       segs,
+		TotalBytes:        st.estimatedSize,
+		Referrer:          st.referrer,
+		Cookies:           st.cookies,
+		Headers:           st.headers,
+		ConvertFormat:     st.convertFormat,
+		TargetFormat:      st.targetFormat,
+		OutputFormat:      st.outputFormat,
+		AudioBitrate:      st.audioBitrate,
+		YTDLPFormat:       st.ytdlpFormat,
+		DownloadSubtitles: st.downloadSubtitles,
+		SubtitleLangs:     st.subtitleLangs,
+		Plan:              st.plan,
+		AutoStart:         autoStart,
+		StartPaused:       !autoStart,
 	}
 
 	task, dup, err := a.engine.AddTaskOrFindDuplicate(addReq)

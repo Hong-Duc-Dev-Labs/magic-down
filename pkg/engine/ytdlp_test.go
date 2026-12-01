@@ -420,8 +420,19 @@ func TestRunYTDLPDownload_MultiSiteWithSubtitles(t *testing.T) {
 		ffmpegLocator = origFFmpeg
 	})
 
+	tmpDir := t.TempDir()
+	managedBinDir := filepath.Join(tmpDir, "MagicDown", "bin")
+	if err := os.MkdirAll(managedBinDir, 0755); err != nil {
+		t.Fatalf("mkdir managed bin: %v", err)
+	}
+	managedFFmpeg := filepath.Join(managedBinDir, ffmpegBinaryName())
+	if err := os.WriteFile(managedFFmpeg, []byte("mock-ffmpeg-bin"), 0644); err != nil {
+		t.Fatalf("write mock managed ffmpeg: %v", err)
+	}
+	t.Setenv("LOCALAPPDATA", tmpDir)
+	t.Setenv("XDG_DATA_HOME", tmpDir)
 	ytdlpLocator = func() (string, error) { return "mock-yt-dlp", nil }
-	ffmpegLocator = func() (string, error) { return "mock-ffmpeg", nil }
+	ffmpegLocator = findFFmpegDefault
 
 	var capturedArgs []string
 	ytdlpDownloadRunner = func(ctx context.Context, path string, args []string, onLine func(string)) error {
@@ -446,7 +457,6 @@ func TestRunYTDLPDownload_MultiSiteWithSubtitles(t *testing.T) {
 		return nil
 	}
 
-	tmpDir := t.TempDir()
 	savePath := filepath.Join(tmpDir, "tiktok_clip.mp4")
 	task := &Task{
 		ID:                "ytdlp-sub-1",
@@ -472,6 +482,19 @@ func TestRunYTDLPDownload_MultiSiteWithSubtitles(t *testing.T) {
 		if !strings.Contains(joined, want) {
 			t.Errorf("expected %q in yt-dlp args, got: %s", want, joined)
 		}
+	}
+	foundFFmpegLoc := false
+	for i := 0; i < len(capturedArgs)-1; i++ {
+		if capturedArgs[i] == "--ffmpeg-location" {
+			foundFFmpegLoc = true
+			if capturedArgs[i+1] != managedBinDir {
+				t.Errorf("expected --ffmpeg-location %q, got %q", managedBinDir, capturedArgs[i+1])
+			}
+			break
+		}
+	}
+	if !foundFFmpegLoc {
+		t.Errorf("expected --ffmpeg-location in yt-dlp args, got: %v", capturedArgs)
 	}
 
 	// Verify both video and sidecar subtitle were moved alongside savePath

@@ -622,3 +622,44 @@ func TestSettingsFFmpegStatusAndInstallUI(t *testing.T) {
 	tester.SetScale(1)
 	tester.Frame()
 }
+
+func TestAddModalMediaAutoFillAppliedOnce(t *testing.T) {
+	tempDir := t.TempDir()
+	eng, err := engine.NewEngine(engine.DefaultConfig(tempDir, filepath.Join(tempDir, "state.json")))
+	if err != nil {
+		t.Fatalf("failed to init engine: %v", err)
+	}
+	defer eng.Close()
+
+	app := NewApp(eng, nil)
+	app.openAddModal()
+	targetURL := "https://vimeo.com/76979871"
+	app.inputURL = targetURL
+	app.mediaResolveMu.Lock()
+	app.mediaResolveURL = targetURL
+	app.mediaResolveResult = &engine.YouTubeResolveResult{
+		URL:          targetURL,
+		Title:        "Very Long Vimeo Video Title That Should Ellipsize Cleanly",
+		Extractor:    "Vimeo",
+		HasSubtitles: true,
+		Variants: []engine.YouTubeStreamOption{
+			{Quality: "1080p", YTDLPFormat: engine.DefaultYTDLPFormat},
+		},
+	}
+	app.mediaResolveMu.Unlock()
+
+	tester := ui.NewTester(app.View, 1120, 700)
+	tester.SetScale(1)
+	tester.Frame()
+
+	if !strings.HasSuffix(app.inputFilename, ".mp4") || app.inputYTDLPFormat != engine.DefaultYTDLPFormat {
+		t.Fatalf("expected initial media auto-fill, got filename=%q format=%q", app.inputFilename, app.inputYTDLPFormat)
+	}
+
+	// Clearing filename manually must NOT snap back on subsequent render frames.
+	app.inputFilename = ""
+	tester.Frame()
+	if app.inputFilename != "" {
+		t.Fatalf("expected cleared filename to stay empty across re-render, got %q", app.inputFilename)
+	}
+}

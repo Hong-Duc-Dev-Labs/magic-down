@@ -210,6 +210,7 @@ type App struct {
 	mediaResolveMu     sync.Mutex
 	mediaResolving     bool
 	mediaResolveURL    string
+	mediaAppliedURL    string
 	mediaResolveResult *engine.YouTubeResolveResult
 	mediaResolveErr    string
 
@@ -1752,14 +1753,19 @@ func (a *App) renderAddModal(c *ui.Context, pal Palette) {
 
 			trimmedURL := strings.TrimSpace(a.inputURL)
 			mediaMatch := resolvedMedia != nil && resolvedURL == trimmedURL
-			if mediaMatch && !resolvedMedia.IsPlaylist && strings.TrimSpace(a.inputFilename) == "" && resolvedMedia.Title != "" {
-				a.inputFilename = engine.SanitizeFilename(resolvedMedia.Title) + ".mp4"
-			}
-			if mediaMatch && !resolvedMedia.IsPlaylist && a.inputYTDLPFormat == "" {
-				if len(resolvedMedia.Variants) > 0 && resolvedMedia.Variants[0].YTDLPFormat != "" {
-					a.inputYTDLPFormat = resolvedMedia.Variants[0].YTDLPFormat
-				} else {
-					a.inputYTDLPFormat = engine.DefaultYTDLPFormat
+			if mediaMatch && a.mediaAppliedURL != trimmedURL {
+				a.mediaAppliedURL = trimmedURL
+				if !resolvedMedia.IsPlaylist {
+					if strings.TrimSpace(a.inputFilename) == "" && resolvedMedia.Title != "" {
+						a.inputFilename = engine.SanitizeFilename(resolvedMedia.Title) + ".mp4"
+					}
+					if a.inputYTDLPFormat == "" {
+						if len(resolvedMedia.Variants) > 0 && resolvedMedia.Variants[0].YTDLPFormat != "" {
+							a.inputYTDLPFormat = resolvedMedia.Variants[0].YTDLPFormat
+						} else {
+							a.inputYTDLPFormat = engine.DefaultYTDLPFormat
+						}
+					}
 				}
 			}
 
@@ -1802,10 +1808,10 @@ func (a *App) renderAddModal(c *ui.Context, pal Palette) {
 					} else {
 						extName := defaultStr(resolvedMedia.Extractor, "yt-dlp")
 						ui.Row(c).Padding(6, 10).Radius(7).Background(pal.InputBg).Border(1, pal.Border).Gap(8).AlignItems(ui.Center).Justify(ui.SpaceBetween).Children(func() {
-							ui.Text(c, i18n.Tf("add.media_detected", extName, resolvedMedia.Title)).FontSize(11).TextColor(pal.TextSecondary)
+							ui.Text(c, i18n.Tf("add.media_detected", extName, resolvedMedia.Title)).FontSize(11).TextColor(pal.TextSecondary).Grow(1).SingleLine().Ellipsis("...")
 							if resolvedMedia.HasSubtitles {
-								ui.Box(c).Padding(2, 7).Radius(999).Background(pal.AccentSoft).Children(func() {
-									ui.Text(c, i18n.T("add.media_subs_avail")).FontSize(10).FontWeight(600).TextColor(pal.Accent)
+								ui.Box(c).Padding(2, 7).Radius(999).Background(pal.AccentSoft).Shrink(0).Children(func() {
+									ui.Text(c, i18n.T("add.media_subs_avail")).FontSize(10).FontWeight(600).TextColor(pal.Accent).SingleLine()
 								})
 							}
 						})
@@ -1921,6 +1927,7 @@ func (a *App) clearMediaResolveState() {
 	a.mediaResolveMu.Lock()
 	a.mediaResolving = false
 	a.mediaResolveURL = ""
+	a.mediaAppliedURL = ""
 	a.mediaResolveResult = nil
 	a.mediaResolveErr = ""
 	a.mediaResolveMu.Unlock()
@@ -1938,6 +1945,7 @@ func (a *App) startMediaResolve() {
 	}
 	a.mediaResolving = true
 	a.mediaResolveURL = rawURL
+	a.mediaAppliedURL = ""
 	a.mediaResolveResult = nil
 	a.mediaResolveErr = ""
 	a.mediaResolveMu.Unlock()
