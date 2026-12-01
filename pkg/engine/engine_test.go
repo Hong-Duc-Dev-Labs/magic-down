@@ -899,3 +899,56 @@ func TestQueueRemainsFIFOWithNewestFirstDisplay(t *testing.T) {
 		t.Fatalf("expected FIFO execution [/first.bin /second.bin /third.bin], got %v", downloadOrder)
 	}
 }
+
+// TestFindDuplicatePrefersNewestMatchingTask verifies FindDuplicate matches the
+// newest task when multiple non-cancelled copies share the same normalized URL,
+// staying consistent with GetTasks() newest-first ordering.
+func TestFindDuplicatePrefersNewestMatchingTask(t *testing.T) {
+	tempDir := t.TempDir()
+	eng, err := NewEngine(Config{
+		MaxConcurrentDownloads: 2,
+		DefaultSegments:        4,
+		DownloadDir:            tempDir,
+		StateFilePath:          filepath.Join(tempDir, "state.json"),
+	})
+	if err != nil {
+		t.Fatalf("NewEngine failed: %v", err)
+	}
+	defer eng.Close()
+
+	older, err := eng.AddTask(AddTaskRequest{
+		URL:         "https://cdn.example.com/files/report.pdf?token=copy",
+		Filename:    "report.pdf",
+		SaveDir:     tempDir,
+		StartPaused: true,
+	})
+	if err != nil {
+		t.Fatalf("add older: %v", err)
+	}
+	newer, err := eng.AddTask(AddTaskRequest{
+		URL:         "https://cdn.example.com/files/report.pdf?token=overwrite",
+		Filename:    "report.pdf",
+		SaveDir:     tempDir,
+		StartPaused: true,
+	})
+	if err != nil {
+		t.Fatalf("add newer: %v", err)
+	}
+
+	got := eng.FindDuplicate(newer.URL, newer.SavePath)
+	if got == nil || got.ID != newer.ID || got.ID == older.ID {
+		t.Fatalf("expected FindDuplicate to return newest matching task %q, got %+v", newer.ID, got)
+	}
+
+	// An exact save-path match on an older task must win over a stripped-URL match on a newer copy.
+	byExactPath := eng.FindDuplicate("https://cdn.example.com/files/report.pdf?token=fresh", older.SavePath)
+	if byExactPath == nil || byExactPath.ID != older.ID {
+		t.Fatalf("expected exact SavePath match %q to beat stripped-URL copy %q, got %+v", older.ID, newer.ID, byExactPath)
+	}
+
+	// When only stripped-URL matches exist, prefer the newest matching task.
+	byStripped := eng.FindDuplicate("https://cdn.example.com/files/report.pdf?token=brandnew", "")
+	if byStripped == nil || byStripped.ID != newer.ID {
+		t.Fatalf("expected stripped-URL fallback to pick newest task %q, got %+v", newer.ID, byStripped)
+	}
+}

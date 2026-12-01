@@ -1311,8 +1311,8 @@ func (e *Engine) RefreshTaskAddress(id string, req RefreshAddressRequest) error 
 	return nil
 }
 
-// FindDuplicate searches existing non-cancelled tasks for a match by normalized
-// URL or identical target save path, returning a thread-safe snapshot if found.
+// FindDuplicate searches existing non-cancelled tasks newest-first for a match by
+// normalized URL or identical target save path, returning a thread-safe snapshot if found.
 func (e *Engine) FindDuplicate(rawURL, savePath string) *Task {
 	e.mu.RLock()
 	defer e.mu.RUnlock()
@@ -1323,7 +1323,9 @@ func (e *Engine) findDuplicateLocked(rawURL, savePath string) *Task {
 	targetExact, targetStripped, targetHasFile := normalizeDuplicateURL(rawURL)
 	targetPath := cleanComparePath(savePath)
 
-	for _, t := range e.tasks {
+	var fallback *Task
+	for i := len(e.tasks) - 1; i >= 0; i-- {
+		t := e.tasks[i]
 		st := t.GetStatus()
 		if st == StatusCancelled {
 			continue
@@ -1338,8 +1340,8 @@ func (e *Engine) findDuplicateLocked(rawURL, savePath string) *Task {
 			if ex != "" && ex == targetExact {
 				return t.Clone()
 			}
-			if targetHasFile && hasFile && targetStripped != "" && targetStripped == stp {
-				return t.Clone()
+			if fallback == nil && targetHasFile && hasFile && targetStripped != "" && targetStripped == stp {
+				fallback = t
 			}
 		}
 
@@ -1348,6 +1350,9 @@ func (e *Engine) findDuplicateLocked(rawURL, savePath string) *Task {
 				return t.Clone()
 			}
 		}
+	}
+	if fallback != nil {
+		return fallback.Clone()
 	}
 	return nil
 }
