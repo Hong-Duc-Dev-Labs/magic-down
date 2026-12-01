@@ -2,18 +2,25 @@ package autostart
 
 import (
 	"errors"
+	"os"
 	"testing"
 )
 
 type memoryStore struct {
-	values map[string]string
-	getErr error
-	setErr error
-	delErr error
+	values      map[string]string
+	approved    map[string][]byte
+	getErr      error
+	setErr      error
+	delErr      error
+	approvedErr error
+	clearAppErr error
 }
 
 func newMemoryStore() *memoryStore {
-	return &memoryStore{values: make(map[string]string)}
+	return &memoryStore{
+		values:   make(map[string]string),
+		approved: make(map[string][]byte),
+	}
 }
 
 func (m *memoryStore) Get(name string) (string, bool, error) {
@@ -37,6 +44,25 @@ func (m *memoryStore) Delete(name string) error {
 		return m.delErr
 	}
 	delete(m.values, name)
+	return nil
+}
+
+func (m *memoryStore) IsApproved(name string) (bool, error) {
+	if m.approvedErr != nil {
+		return false, m.approvedErr
+	}
+	data, ok := m.approved[name]
+	if !ok {
+		return true, nil
+	}
+	return IsStartupApprovedBytes(data), nil
+}
+
+func (m *memoryStore) ClearApproval(name string) error {
+	if m.clearAppErr != nil {
+		return m.clearAppErr
+	}
+	delete(m.approved, name)
 	return nil
 }
 
@@ -159,5 +185,63 @@ func TestManagerErrorHandlingAndNilStore(t *testing.T) {
 	store.delErr = errors.New("access denied delete")
 	if err := mgr.SetEnabled(false); err == nil {
 		t.Fatalf("expected SetEnabled(false) to propagate Delete error")
+	}
+}
+
+func TestStartupApprovedAndStaleExecutableHandling(t *testing.T) {
+	// Verify Windows StartupApproved byte decoding.
+	if !IsStartupApprovedBytes(nil) || !IsStartupApprovedBytes([]byte{}) {
+		t.Fatalf("empty StartupApproved payload must default to enabled")
+	}
+	if !IsStartupApprovedBytes([]byte{0x02, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}) {
+		t.Fatalf("0x02 prefix must be treated as enabled")
+	}
+	if IsStartupApprovedBytes([]byte{0x03, 0, 0, 0, 0x10, 0x20, 0x30, 0x40, 0, 0, 0, 0}) {
+		t.Fatalf("0x03 prefix must be treated as disabled")
+	}
+
+	store := newMemoryStore()
+	const validExe = `C:\Users\alice\AppData\Local\Programs\MagicDown\magicdown.exe`
+	const deadExe = `C:\Users\alice\AppData\Local\Temp\go-build123\magicdown.exe`
+
+	mgr := NewManager(AppName, store, func() (string, error) { return validExe, nil })
+	mgr.statPath = func(p string) (os.FileInfo, error) {
+		if p == validExe {
+			return nil, nil
+		}
+		return nil, os.ErrNotExist
+	}
+
+	// 1. Run entry exists, but Windows Task Manager disabled it in StartupApproved\Run.
+	store.values[AppName] = FormatCommand(validExe, true)
+	store.approved[AppName] = []byte{0x03, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}
+	if enabled, err := mgr.IsEnabled(); err != nil || enabled {
+		t.Fatalf("disabled StartupApproved entry: IsEnabled() = (%v, %v), want (false, nil)", enabled, err)
+	}
+
+	// Re-enabling from MagicDown must clear the StartupApproved override.
+	if err := mgr.Enable(); err != nil {
+		t.Fatalf("Enable() failed: %v", err)
+	}
+	if _, exists := store.approved[AppName]; exists {
+		t.Fatalf("expected Enable() to clear StartupApproved override")
+	}
+	if enabled, err := mgr.IsEnabled(); err != nil || !enabled {
+		t.Fatalf("after Enable(): IsEnabled() = (%v, %v), want (true, nil)", enabled, err)
+	}
+
+	// 2. Run entry points to a deleted/moved executable -> IsEnabled must report false.
+	store.values[AppName] = FormatCommand(deadExe, true)
+	if enabled, err := mgr.IsEnabled(); err != nil || enabled {
+		t.Fatalf("stale exe path: IsEnabled() = (%v, %v), want (false, nil)", enabled, err)
+	}
+
+	// 3. Disable must also clean up any StartupApproved override.
+	store.approved[AppName] = []byte{0x02, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}
+	if err := mgr.Disable(); err != nil {
+		t.Fatalf("Disable() failed: %v", err)
+	}
+	if _, exists := store.approved[AppName]; exists {
+		t.Fatalf("expected Disable() to clear StartupApproved entry")
 	}
 }

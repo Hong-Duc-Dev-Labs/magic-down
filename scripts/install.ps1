@@ -216,6 +216,10 @@ if ($EnableAutostart) {
     $RunKey = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run"
     New-Item -Path $RunKey -Force | Out-Null
     Set-ItemProperty -Path $RunKey -Name $AppName -Value "`"$InstalledGuiExe`" --minimized"
+    $ApprovedKey = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run"
+    if (Test-Path $ApprovedKey) {
+        Remove-ItemProperty -Path $ApprovedKey -Name $AppName -ErrorAction SilentlyContinue
+    }
 }
 
 # Register Windows Apps & Features Uninstall entry

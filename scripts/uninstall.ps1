@@ -23,10 +23,14 @@ Get-Process -Name "magicdown", "magicdown-host" -ErrorAction SilentlyContinue | 
 Start-Sleep -Milliseconds 400
 Get-Process -Name "magicdown", "magicdown-host" -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
 
-# 2. Remove Windows Startup (Autostart) entry
+# 2. Remove Windows Startup (Autostart) entry and any Task Manager override
 $RunKey = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run"
 if (Test-Path $RunKey) {
     Remove-ItemProperty -Path $RunKey -Name $AppName -ErrorAction SilentlyContinue
+}
+$ApprovedKey = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run"
+if (Test-Path $ApprovedKey) {
+    Remove-ItemProperty -Path $ApprovedKey -Name $AppName -ErrorAction SilentlyContinue
 }
 
 # 3. Unregister ONLY MagicDown's Native Messaging host keys and manifests
