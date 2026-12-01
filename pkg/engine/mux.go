@@ -10,7 +10,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -27,21 +26,35 @@ var ffmpegRunner = func(ctx context.Context, ffmpegPath string, args []string) (
 	return out.Bytes(), err
 }
 
+// ErrFFmpegNotFound is returned when ffmpeg is not installed or cannot be located.
+var ErrFFmpegNotFound = errors.New("ffmpeg not found: install ffmpeg in Settings -> Updates (or winget install Gyan.FFmpeg) or place ffmpeg.exe in %LOCALAPPDATA%\\MagicDown\\bin or PATH")
+
+// IsFFmpegMissingError reports whether err indicates that ffmpeg is not installed.
+func IsFFmpegMissingError(err error) bool {
+	return errors.Is(err, ErrFFmpegNotFound)
+}
+
 // ffmpegLocator is a package-level hook so unit tests can override ffmpeg discovery.
 var ffmpegLocator = findFFmpegDefault
 
-// FindFFmpeg locates the ffmpeg binary next to the current executable first,
-// then falls back to PATH.
+// FindFFmpeg locates the ffmpeg binary in MagicDown's managed bin directory first,
+// then next to the current executable, then falls back to PATH.
 func FindFFmpeg() (string, error) {
 	return ffmpegLocator()
 }
 
 func findFFmpegDefault() (string, error) {
-	binName := "ffmpeg"
-	if runtime.GOOS == "windows" {
-		binName = "ffmpeg.exe"
+	binName := ffmpegBinaryName()
+
+	// 1. MagicDown managed bin directory (%LOCALAPPDATA%\MagicDown\bin\ffmpeg.exe)
+	// Checked first so an in-app install/update overrides any older bundled or PATH binary.
+	if managedPath, err := ManagedFFmpegPath(); err == nil && managedPath != "" {
+		if info, statErr := os.Stat(managedPath); statErr == nil && !info.IsDir() {
+			return managedPath, nil
+		}
 	}
 
+	// 2. Next to current executable (same directory as magicdown.exe / magicdown-host.exe)
 	if exe, err := os.Executable(); err == nil {
 		candidate := filepath.Join(filepath.Dir(exe), binName)
 		if info, statErr := os.Stat(candidate); statErr == nil && !info.IsDir() {
@@ -49,11 +62,12 @@ func findFFmpegDefault() (string, error) {
 		}
 	}
 
+	// 3. System PATH
 	if path, err := exec.LookPath("ffmpeg"); err == nil {
 		return path, nil
 	}
 
-	return "", errors.New("ffmpeg not found: install ffmpeg (e.g. winget install Gyan.FFmpeg) or place ffmpeg.exe next to MagicDown and add it to PATH")
+	return "", ErrFFmpegNotFound
 }
 
 // NormalizeOutputFormat validates and canonicalizes a requested audio/media output format.

@@ -450,3 +450,175 @@ func TestSettingsYTDLPStatusAndInstallUI(t *testing.T) {
 	app.ytdlpMu.Unlock()
 	tester.Frame()
 }
+
+func TestSettingsFFmpegStatusAndInstallUI(t *testing.T) {
+	prevLang := i18n.CurrentLang()
+	defer i18n.SetLang(prevLang)
+
+	// Verify EN/VI i18n parity for all ffmpeg.* keys.
+	ffmpegKeys := []string{
+		"ffmpeg.section_title",
+		"ffmpeg.section_sub",
+		"ffmpeg.checking",
+		"ffmpeg.installed",
+		"ffmpeg.installed_no_ver",
+		"ffmpeg.not_installed",
+		"ffmpeg.btn_install",
+		"ffmpeg.btn_update",
+		"ffmpeg.btn_recheck",
+		"ffmpeg.btn_installing",
+		"ffmpeg.stage_downloading",
+		"ffmpeg.stage_downloading_total",
+		"ffmpeg.stage_verifying",
+		"ffmpeg.stage_extracting",
+		"ffmpeg.stage_installing",
+		"ffmpeg.install_ok",
+		"ffmpeg.install_ok_no_ver",
+		"ffmpeg.install_err",
+	}
+	for _, lang := range []i18n.Lang{i18n.LangEN, i18n.LangVI} {
+		i18n.SetLang(lang)
+		for _, key := range ffmpegKeys {
+			val := i18n.T(key)
+			if val == "" || val == key {
+				t.Fatalf("missing i18n translation for %q in lang %q", key, lang)
+			}
+		}
+	}
+
+	tempDir := t.TempDir()
+	t.Setenv("LOCALAPPDATA", tempDir)
+	eng, err := engine.NewEngine(engine.DefaultConfig(tempDir, filepath.Join(tempDir, "state.json")))
+	if err != nil {
+		t.Fatalf("failed to init engine: %v", err)
+	}
+	defer eng.Close()
+
+	app := NewApp(eng, nil)
+	win := &fakeInvalidateWinCtrl{}
+	app.SetWindowController(win)
+
+	checkDone := make(chan struct{})
+	app.checkFFmpegStatusFn = func(ctx context.Context) engine.FFmpegStatus {
+		defer close(checkDone)
+		return engine.FFmpegStatus{Installed: false}
+	}
+	app.checkYTDLPStatusFn = func(ctx context.Context) engine.YTDLPStatus {
+		return engine.YTDLPStatus{Installed: false}
+	}
+
+	app.openSettingsModal()
+	select {
+	case <-checkDone:
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for async ffmpeg status check")
+	}
+
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		app.ffmpegMu.Lock()
+		checked := app.ffmpegChecked
+		checking := app.ffmpegChecking
+		app.ffmpegMu.Unlock()
+		if checked && !checking {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	var installCalls atomic.Int32
+	installStarted := make(chan struct{})
+	installRelease := make(chan struct{})
+	installedPath := filepath.Join(tempDir, "MagicDown", "bin", "ffmpeg.exe")
+
+	app.installFFmpegFn = func(ctx context.Context, onProgress engine.FFmpegProgressFunc) (engine.FFmpegStatus, error) {
+		installCalls.Add(1)
+		if onProgress != nil {
+			onProgress(512*1024, 1024*1024, engine.FFmpegStageDownloading)
+		}
+		close(installStarted)
+		<-installRelease
+		if onProgress != nil {
+			onProgress(1024*1024, 1024*1024, engine.FFmpegStageVerifying)
+			onProgress(1024*1024, 1024*1024, engine.FFmpegStageExtracting)
+			onProgress(1024*1024, 1024*1024, engine.FFmpegStageInstalling)
+		}
+		return engine.FFmpegStatus{
+			Installed: true,
+			Path:      installedPath,
+			Version:   "9.1-essentials_build",
+			Managed:   true,
+		}, nil
+	}
+
+	app.triggerFFmpegInstall()
+	select {
+	case <-installStarted:
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for ffmpeg install to start")
+	}
+
+	// Duplicate trigger while installing must be ignored.
+	app.triggerFFmpegInstall()
+	if got := installCalls.Load(); got != 1 {
+		t.Fatalf("expected concurrent triggerFFmpegInstall to be ignored, got %d calls", got)
+	}
+
+	// Render installing states across locales and viewports without panic.
+	app.activeSettingsTab = settingsTabUpdates
+	for _, lang := range []i18n.Lang{i18n.LangEN, i18n.LangVI} {
+		app.SetLanguage(lang)
+		for _, stage := range []string{
+			engine.FFmpegStageDownloading,
+			engine.FFmpegStageVerifying,
+			engine.FFmpegStageExtracting,
+			engine.FFmpegStageInstalling,
+		} {
+			app.ffmpegMu.Lock()
+			app.ffmpegStage = stage
+			app.ffmpegMu.Unlock()
+			tester := ui.NewTester(app.View, 920, 580)
+			tester.SetScale(1)
+			tester.Frame()
+		}
+	}
+
+	close(installRelease)
+	deadline = time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		app.ffmpegMu.Lock()
+		installing := app.ffmpegInstalling
+		st := app.ffmpegStatus
+		ok := app.ffmpegMessageOK
+		app.ffmpegMu.Unlock()
+		if !installing && st.Installed && ok {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	app.ffmpegMu.Lock()
+	finalSt := app.ffmpegStatus
+	finalOK := app.ffmpegMessageOK
+	app.ffmpegMu.Unlock()
+	if !finalSt.Installed || finalSt.Version != "9.1-essentials_build" || !finalOK {
+		t.Fatalf("expected installed ffmpeg status after install, got st=%+v ok=%v", finalSt, finalOK)
+	}
+
+	// Render installed and error states cleanly in both locales.
+	for _, lang := range []i18n.Lang{i18n.LangEN, i18n.LangVI} {
+		app.SetLanguage(lang)
+		tester := ui.NewTester(app.View, 1120, 700)
+		tester.SetScale(1)
+		tester.Frame()
+	}
+
+	app.ffmpegMu.Lock()
+	app.ffmpegMessageOK = false
+	app.ffmpegMessageErr = true
+	app.ffmpegMessage = i18n.Tf("ffmpeg.install_err", "SHA-256 mismatch")
+	app.ffmpegMu.Unlock()
+	tester := ui.NewTester(app.View, 1120, 700)
+	tester.SetScale(1)
+	tester.Frame()
+}
