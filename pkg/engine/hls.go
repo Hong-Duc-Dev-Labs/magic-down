@@ -251,9 +251,9 @@ func (t *Task) runHLSDownload(ctx context.Context, client *http.Client, onUpdate
 		t.Filename = filepath.Base(t.SavePath)
 		t.PartPath = t.SavePath + ".magicpart"
 	}
-	workers := t.NumSegments
-	if workers <= 0 {
-		workers = 8
+	workers := ClampSegmentConnections(t.NumSegments)
+	if t.hostLimits != nil {
+		workers = t.hostLimits.EffectiveLimit(t.URL, workers)
 	}
 	if workers > len(segURLs) {
 		workers = len(segURLs)

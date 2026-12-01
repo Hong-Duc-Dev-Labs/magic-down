@@ -306,6 +306,17 @@ test("buildDownloadPayload forwards target_format, output_format, and audio_bitr
   assert.equal(mp3Payload.output_format, "mp3");
   assert.equal(mp3Payload.audio_bitrate, "320k");
   assert.equal(mp3Payload.filename, "song.mp3");
+
+  const subPayload = buildDownloadPayload({
+    url: "https://vimeo.com/76979871",
+    filename: "vimeo.mp4",
+    ytdlpFormat: "bestvideo+bestaudio/best",
+    downloadSubtitles: true,
+    subtitleLangs: "vi,en"
+  });
+  assert.equal(subPayload.ytdlp_format, "bestvideo+bestaudio/best");
+  assert.equal(subPayload.download_subtitles, true);
+  assert.equal(subPayload.subtitle_langs, "vi,en");
 });
 
 test("fetchManifestText blocks forged SSRF/CSRF targets and private/local hosts", async () => {

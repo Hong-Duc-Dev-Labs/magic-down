@@ -40,6 +40,7 @@ func BuildHTTPClient(cfg ProxyConfig) (*http.Client, error) {
 		DialContext:           baseDialer.DialContext,
 		ForceAttemptHTTP2:     true,
 		MaxIdleConns:          100,
+		MaxIdleConnsPerHost:   MaxSegmentConnections,
 		IdleConnTimeout:       90 * time.Second,
 		TLSHandshakeTimeout:   10 * time.Second,
 		ExpectContinueTimeout: 1 * time.Second,

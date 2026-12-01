@@ -286,8 +286,9 @@ func (t *Task) processProbeResponse(resp *http.Response, downloadDir string) {
 
 	// Partition segments if range supported and not already partitioned
 	if t.SupportsRanges && t.TotalBytes > 0 && len(t.Segments) == 0 {
-		if t.NumSegments <= 0 {
-			t.NumSegments = 8
+		t.NumSegments = ClampSegmentConnections(t.NumSegments)
+		if t.hostLimits != nil {
+			t.NumSegments = t.hostLimits.EffectiveLimit(t.URL, t.NumSegments)
 		}
 		// If file is very small (< 64KB per segment), adjust segment count
 		if t.TotalBytes < int64(t.NumSegments)*64*1024 {
@@ -520,6 +521,7 @@ func (t *Task) runRangedDownload(ctx context.Context, client *http.Client, onUpd
 
 	limiter := t.limiter
 	taskLimiter := t.taskLimiter
+	hostLimits := t.hostLimits
 	maxRetries := t.retryBudget()
 	onRetry := func() { t.noteRetry(onUpdate) }
 
@@ -537,6 +539,21 @@ func (t *Task) runRangedDownload(ctx context.Context, client *http.Client, onUpd
 		pendingCh <- seg
 	}
 
+	numWorkers := numSegments
+	if numWorkers <= 0 {
+		numWorkers = len(initialSegs)
+	}
+	numWorkers = ClampSegmentConnections(numWorkers)
+	if hostLimits != nil {
+		numWorkers = hostLimits.EffectiveLimit(taskURL, numWorkers)
+	}
+	if numWorkers < 1 {
+		numWorkers = 1
+	}
+
+	var activeWorkers atomic.Int32
+	activeWorkers.Store(int32(numWorkers))
+
 	coord := newSegmentCoordinator(t, defaultMinStealRemaining, func() {
 		if onStateDirty != nil {
 			onStateDirty()
@@ -545,13 +562,26 @@ func (t *Task) runRangedDownload(ctx context.Context, client *http.Client, onUpd
 			onUpdate(t)
 		}
 	})
+	coord.activeWorkers = &activeWorkers
+	coord.baseWorkers = numWorkers
 
-	numWorkers := numSegments
-	if numWorkers <= 0 {
-		numWorkers = len(initialSegs)
-	}
-	if numWorkers < 1 {
-		numWorkers = 1
+	canRetire := func() bool {
+		if hostLimits == nil {
+			return false
+		}
+		limit := hostLimits.EffectiveLimit(taskURL, numWorkers)
+		if limit < 1 {
+			limit = 1
+		}
+		for {
+			cur := activeWorkers.Load()
+			if int(cur) <= limit || cur <= 1 {
+				return false
+			}
+			if activeWorkers.CompareAndSwap(cur, cur-1) {
+				return true
+			}
+		}
 	}
 
 	segCtx, segCancel := context.WithCancel(ctx)
@@ -566,9 +596,19 @@ func (t *Task) runRangedDownload(ctx context.Context, client *http.Client, onUpd
 	for i := 0; i < numWorkers; i++ {
 		wg.Add(1)
 		go func() {
-			defer wg.Done()
+			retired := false
+			defer func() {
+				if !retired {
+					activeWorkers.Add(-1)
+				}
+				wg.Done()
+			}()
 			for {
 				if segCtx.Err() != nil {
+					return
+				}
+				if canRetire() {
+					retired = true
 					return
 				}
 				var seg *Segment
@@ -584,7 +624,7 @@ func (t *Task) runRangedDownload(ctx context.Context, client *http.Client, onUpd
 					seg.setStatus("done")
 					continue
 				}
-				if err := downloadSegment(segCtx, client, taskURL, headers, cookies, referrer, validators, seg, partFile, taskLimiter, limiter, maxRetries, onChunk, onRetry); err != nil {
+				if err := downloadSegment(segCtx, client, taskURL, headers, cookies, referrer, validators, seg, partFile, taskLimiter, limiter, hostLimits, &activeWorkers, maxRetries, onChunk, onRetry); err != nil {
 					if errors.Is(err, ErrRemoteFileChanged) {
 						errMu.Lock()
 						firstErr = err
@@ -1142,10 +1182,12 @@ func (t *Task) Clone() *Task {
 		Plan:            t.Plan.Clone(),
 		ConvertFormat:   t.ConvertFormat,
 		TargetFormat:    t.TargetFormat,
-		OutputFormat:    t.OutputFormat,
-		AudioBitrate:    t.AudioBitrate,
-		YTDLPFormat:     t.YTDLPFormat,
-		SpeedLimitKBps:  t.SpeedLimitKBps,
+		OutputFormat:      t.OutputFormat,
+		AudioBitrate:      t.AudioBitrate,
+		YTDLPFormat:       t.YTDLPFormat,
+		DownloadSubtitles: t.DownloadSubtitles,
+		SubtitleLangs:     t.SubtitleLangs,
+		SpeedLimitKBps:    t.SpeedLimitKBps,
 		NumSegments:     t.NumSegments,
 		ErrorMessage:    t.ErrorMessage,
 		Retries:         t.Retries,

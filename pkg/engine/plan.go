@@ -387,8 +387,9 @@ func (t *Task) PlanWorkerCount(parts int) int {
 		kind = t.Plan.Kind
 	}
 	t.mu.RUnlock()
-	if workers <= 0 {
-		workers = 8
+	workers = ClampSegmentConnections(workers)
+	if t.hostLimits != nil {
+		workers = t.hostLimits.EffectiveLimit(t.URL, workers)
 	}
 	if kind == "range" && workers > 2 {
 		workers = 2

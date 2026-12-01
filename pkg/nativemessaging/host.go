@@ -38,9 +38,11 @@ type InboundMessage struct {
 	ConvertFormat    string                   `json:"convert_format,omitempty"`
 	TargetFormat     string                   `json:"target_format,omitempty"`
 	OutputFormat     string                   `json:"output_format,omitempty"`
-	AudioBitrate     string                   `json:"audio_bitrate,omitempty"`
-	YTDLPFormat      string                   `json:"ytdlp_format,omitempty"`
-	Plan             json.RawMessage          `json:"plan,omitempty"`
+	AudioBitrate      string                   `json:"audio_bitrate,omitempty"`
+	YTDLPFormat       string                   `json:"ytdlp_format,omitempty"`
+	DownloadSubtitles bool                     `json:"download_subtitles,omitempty"`
+	SubtitleLangs     string                   `json:"subtitle_langs,omitempty"`
+	Plan              json.RawMessage          `json:"plan,omitempty"`
 	AutoStart        bool                     `json:"auto_start,omitempty"`
 	SkipDialog       bool                     `json:"skip_dialog,omitempty"`
 	Subfolder        string                   `json:"subfolder,omitempty"`
@@ -240,9 +242,11 @@ func (h *Handler) HandleMessage(msgBytes []byte) ([]byte, error) {
 			ConvertFormat: in.ConvertFormat,
 			TargetFormat:  in.TargetFormat,
 			OutputFormat:  in.OutputFormat,
-			AudioBitrate:  in.AudioBitrate,
-			YTDLPFormat:   in.YTDLPFormat,
-			Plan:          in.Plan,
+			AudioBitrate:      in.AudioBitrate,
+			YTDLPFormat:       in.YTDLPFormat,
+			DownloadSubtitles: in.DownloadSubtitles,
+			SubtitleLangs:     in.SubtitleLangs,
+			Plan:              in.Plan,
 			AutoStart:     true, // default to starting automatically from browser
 			SkipDialog:    in.SkipDialog,
 			Subfolder:     in.Subfolder,
@@ -298,6 +302,44 @@ func (h *Handler) HandleMessage(msgBytes []byte) ([]byte, error) {
 		resp := OutboundMessage{
 			Success:      res.Success,
 			Action:       "resolve_youtube",
+			AppRunning:   true,
+			YTDLPMissing: res.YTDLPMissing,
+			YouTube:      res.YouTube,
+			Error:        res.Error,
+		}
+		return json.Marshal(resp)
+
+	case "resolve_media":
+		if _, _, err := engine.ValidateYTDLPURL(in.URL); err != nil {
+			resp := OutboundMessage{
+				Success: false,
+				Action:  "resolve_media",
+				Error:   err.Error(),
+			}
+			return json.Marshal(resp)
+		}
+		if !h.ipcClient.IsAppRunning() {
+			resp := OutboundMessage{
+				Success:    false,
+				Action:     "resolve_media",
+				AppRunning: false,
+				Error:      "MagicDown desktop app is not running. Please open MagicDown first.",
+			}
+			return json.Marshal(resp)
+		}
+		res, err := h.ipcClient.ResolveMedia(in.URL)
+		if err != nil {
+			resp := OutboundMessage{
+				Success:    false,
+				Action:     "resolve_media",
+				AppRunning: true,
+				Error:      "failed to resolve media URL: " + err.Error(),
+			}
+			return json.Marshal(resp)
+		}
+		resp := OutboundMessage{
+			Success:      res.Success,
+			Action:       "resolve_media",
 			AppRunning:   true,
 			YTDLPMissing: res.YTDLPMissing,
 			YouTube:      res.YouTube,

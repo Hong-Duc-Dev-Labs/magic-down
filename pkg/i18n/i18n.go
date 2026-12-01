@@ -419,6 +419,20 @@ var catalogs = map[Lang]map[string]string{
 		"ffmpeg.install_ok_no_ver":       "FFmpeg installed successfully",
 		"ffmpeg.install_err":             "Failed to install FFmpeg: %s",
 
+		// Multi-site yt-dlp, Subtitles & Playlist in Add URL dialog
+		"add.analyze_media":      "Analyze",
+		"add.analyzing_media":    "Analyzing...",
+		"add.subtitles_label":    "Subtitles (yt-dlp)",
+		"add.subtitles_off":      "Off",
+		"add.subtitles_on":       "Download",
+		"add.subtitle_langs":     "vi,en",
+		"add.playlist_badge":     "Playlist: %s (%d items)",
+		"add.playlist_truncated": "Showing first %d of %d items for safety",
+		"add.media_detected":     "Detected via yt-dlp (%s): %s",
+		"add.media_subs_avail":   "Subtitles available",
+		"add.start_playlist":     "Download Playlist (%d)",
+		"msg.playlist_added":     "Added %d playlist item(s) to queue",
+
 		// Welcome / Onboarding Modal
 		"onboarding.title":                "Welcome to MagicDown",
 		"onboarding.subtitle":             "Quick setup for downloads, startup, system tray, and browser integration",
@@ -807,6 +821,20 @@ var catalogs = map[Lang]map[string]string{
 		"ffmpeg.install_ok":              "Đã cài đặt FFmpeg (%s)",
 		"ffmpeg.install_ok_no_ver":       "Đã cài đặt FFmpeg thành công",
 		"ffmpeg.install_err":             "Cài đặt FFmpeg thất bại: %s",
+
+		// Multi-site yt-dlp, Subtitles & Playlist in Add URL dialog
+		"add.analyze_media":      "Phân tích",
+		"add.analyzing_media":    "Đang phân tích...",
+		"add.subtitles_label":    "Phụ đề (yt-dlp)",
+		"add.subtitles_off":      "Tắt",
+		"add.subtitles_on":       "Tải phụ đề",
+		"add.subtitle_langs":     "vi,en",
+		"add.playlist_badge":     "Danh sách phát: %s (%d mục)",
+		"add.playlist_truncated": "Giới hạn %d / %d mục đầu tiên để tránh quá tải",
+		"add.media_detected":     "Nhận diện qua yt-dlp (%s): %s",
+		"add.media_subs_avail":   "Có phụ đề",
+		"add.start_playlist":     "Tải danh sách (%d)",
+		"msg.playlist_added":     "Đã thêm %d mục từ danh sách phát vào hàng đợi",
 
 		// Welcome / Onboarding Modal
 		"onboarding.title":               "Chào mừng đến với MagicDown",

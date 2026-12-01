@@ -54,10 +54,14 @@ const (
 
 // segmentCoordinator owns dynamic work-stealing over task.Segments under task.mu.
 type segmentCoordinator struct {
-	task         *Task
-	minRemaining int64
-	maxSegments  int
-	onSplit      func()
+	task          *Task
+	taskURL       string
+	hostLimits    *HostLimitStore
+	activeWorkers *atomic.Int32
+	baseWorkers   int
+	minRemaining  int64
+	maxSegments   int
+	onSplit       func()
 }
 
 func newSegmentCoordinator(task *Task, minRemaining int64, onSplit func()) *segmentCoordinator {
@@ -67,6 +71,8 @@ func newSegmentCoordinator(task *Task, minRemaining int64, onSplit func()) *segm
 	task.mu.RLock()
 	base := task.NumSegments
 	cur := len(task.Segments)
+	taskURL := task.URL
+	hostLimits := task.hostLimits
 	task.mu.RUnlock()
 
 	if base <= 0 {
@@ -78,6 +84,9 @@ func newSegmentCoordinator(task *Task, minRemaining int64, onSplit func()) *segm
 	}
 	return &segmentCoordinator{
 		task:         task,
+		taskURL:      taskURL,
+		hostLimits:   hostLimits,
+		baseWorkers:  base,
 		minRemaining: minRemaining,
 		maxSegments:  maxSegs,
 		onSplit:      onSplit,
@@ -86,13 +95,32 @@ func newSegmentCoordinator(task *Task, minRemaining int64, onSplit func()) *segm
 
 // stealSegment finds the active downloading segment with the largest remaining
 // byte range (>= minRemaining) and atomically splits its tail into a new
-// segment under task.mu.Lock(). Returns nil if no eligible segment exists or
-// maxSegments has been reached.
+// segment under task.mu.Lock(). Returns nil if no eligible segment exists,
+// maxSegments has been reached, or the host's adaptive connection cap forbids
+// opening another concurrent segment.
 func (c *segmentCoordinator) stealSegment() *Segment {
 	c.task.mu.Lock()
 	if len(c.task.Segments) >= c.maxSegments {
 		c.task.mu.Unlock()
 		return nil
+	}
+
+	if c.hostLimits != nil {
+		limit := c.hostLimits.EffectiveLimit(c.taskURL, c.baseWorkers)
+		if c.activeWorkers != nil && int(c.activeWorkers.Load()) > limit {
+			c.task.mu.Unlock()
+			return nil
+		}
+		activeDownloading := 0
+		for _, seg := range c.task.Segments {
+			if seg.getStatus() == "downloading" {
+				activeDownloading++
+			}
+		}
+		if activeDownloading >= limit {
+			c.task.mu.Unlock()
+			return nil
+		}
 	}
 
 	var victim *Segment
@@ -170,6 +198,8 @@ func downloadSegment(
 	writer io.WriterAt,
 	taskLimiter *rateLimiter,
 	globalLimiter *rateLimiter,
+	hostLimits *HostLimitStore,
+	activeWorkers *atomic.Int32,
 	maxRetries int,
 	onChunkDownloaded func(delta int64),
 	onRetry func(),
@@ -178,7 +208,7 @@ func downloadSegment(
 
 	var lastErr error
 	for attempt := 0; ; attempt++ {
-		retryable, err := downloadSegmentAttempt(ctx, client, taskURL, headers, cookies, referrer, validators, seg, writer, taskLimiter, globalLimiter, onChunkDownloaded)
+		retryable, err := downloadSegmentAttempt(ctx, client, taskURL, headers, cookies, referrer, validators, seg, writer, taskLimiter, globalLimiter, hostLimits, activeWorkers, onChunkDownloaded)
 		if err == nil {
 			seg.setStatus("done")
 			return nil
@@ -220,8 +250,18 @@ func downloadSegmentAttempt(
 	writer io.WriterAt,
 	taskLimiter *rateLimiter,
 	globalLimiter *rateLimiter,
+	hostLimits *HostLimitStore,
+	activeWorkers *atomic.Int32,
 	onChunkDownloaded func(delta int64),
 ) (retryable bool, err error) {
+	currentConns := func() int {
+		if activeWorkers != nil {
+			if n := int(activeWorkers.Load()); n > 0 {
+				return n
+			}
+		}
+		return DefaultSegmentConnections
+	}
 	rangeStart := seg.Start + atomic.LoadInt64(&seg.Downloaded)
 	rangeEnd := seg.getEnd()
 
@@ -256,11 +296,17 @@ func downloadSegmentAttempt(
 		if ctx.Err() != nil {
 			return false, ctx.Err()
 		}
+		if hostLimits != nil && isConnectionResetError(err) {
+			hostLimits.RecordConnectionReset(taskURL, currentConns())
+		}
 		return true, fmt.Errorf("segment %d request failed: %w", seg.Index, err)
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusPartialContent && resp.StatusCode != http.StatusOK {
+		if hostLimits != nil && isThrottleStatus(resp.StatusCode) {
+			hostLimits.RecordThrottle(taskURL, currentConns())
+		}
 		return retryableStatus(resp.StatusCode), fmt.Errorf("segment %d unexpected status code: %d", seg.Index, resp.StatusCode)
 	}
 	// A full 200 OK in response to a ranged request means either If-Range
@@ -282,6 +328,9 @@ func downloadSegmentAttempt(
 		if validators.OnValidators != nil && (respETag != "" || respLastMod != "") {
 			validators.OnValidators(respETag, respLastMod)
 		}
+	}
+	if hostLimits != nil {
+		hostLimits.RecordSuccess(taskURL)
 	}
 
 	buf := make([]byte, 64*1024) // 64 KB buffer
@@ -347,6 +396,9 @@ func downloadSegmentAttempt(
 			}
 			if ctx.Err() != nil {
 				return false, ctx.Err()
+			}
+			if hostLimits != nil && isConnectionResetError(readErr) {
+				hostLimits.RecordConnectionReset(taskURL, currentConns())
 			}
 			return true, fmt.Errorf("segment %d read error: %w", seg.Index, readErr)
 		}

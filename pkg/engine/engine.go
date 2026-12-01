@@ -33,10 +33,12 @@ type AddTaskRequest struct {
 	Headers       map[string]string `json:"headers,omitempty"`
 	ConvertFormat string            `json:"convert_format,omitempty"`
 	TargetFormat  string            `json:"target_format,omitempty"`
-	OutputFormat  string            `json:"output_format,omitempty"`
-	AudioBitrate  string            `json:"audio_bitrate,omitempty"`
-	YTDLPFormat   string            `json:"ytdlp_format,omitempty"`
-	Plan           *DownloadPlan     `json:"plan,omitempty"`
+	OutputFormat      string            `json:"output_format,omitempty"`
+	AudioBitrate      string            `json:"audio_bitrate,omitempty"`
+	YTDLPFormat       string            `json:"ytdlp_format,omitempty"`
+	DownloadSubtitles bool              `json:"download_subtitles,omitempty"`
+	SubtitleLangs     string            `json:"subtitle_langs,omitempty"`
+	Plan              *DownloadPlan     `json:"plan,omitempty"`
 	SpeedLimitKBps int64             `json:"speed_limit_kbps,omitempty"`
 	AutoStart      bool              `json:"auto_start"`
 	StartPaused    bool              `json:"start_paused,omitempty"`
@@ -60,6 +62,7 @@ type Engine struct {
 	tasksByID   map[string]*Task
 	httpClient     atomic.Pointer[http.Client]
 	limiter        *rateLimiter
+	hostLimits     *HostLimitStore
 	onCompleted       func(*Task)
 	onScheduleStop    func(stopAction string)
 	scheduler         *Scheduler
@@ -102,9 +105,7 @@ func NewEngine(cfg Config) (*Engine, error) {
 	if cfg.MaxConcurrentDownloads <= 0 {
 		cfg.MaxConcurrentDownloads = 3
 	}
-	if cfg.DefaultSegments <= 0 {
-		cfg.DefaultSegments = 8
-	}
+	cfg.DefaultSegments = ClampSegmentConnections(cfg.DefaultSegments)
 	if cfg.MaxRetries < 0 {
 		cfg.MaxRetries = DefaultMaxRetries
 	}
@@ -129,6 +130,7 @@ func NewEngine(cfg Config) (*Engine, error) {
 		tasks:             make([]*Task, 0),
 		tasksByID:         make(map[string]*Task),
 		limiter:           newRateLimiter(cfg.SpeedLimitKBps * 1024),
+		hostLimits:        NewHostLimitStore(DefaultHostLimitTTL),
 		schedWake:         make(chan struct{}, 1),
 		ctx:               ctx,
 		cancel:            cancel,
@@ -399,8 +401,13 @@ func (e *Engine) prepareTask(req AddTaskRequest) (*Task, string, error) {
 	if numSegs <= 0 {
 		numSegs = cfg.DefaultSegments
 	}
+	numSegs = ClampSegmentConnections(numSegs)
 
 	ytdlpFmt, err := ValidateYTDLPFormat(req.YTDLPFormat)
+	if err != nil {
+		return nil, "", err
+	}
+	subLangs, err := ValidateSubtitleLangs(req.SubtitleLangs)
 	if err != nil {
 		return nil, "", err
 	}
@@ -503,14 +510,17 @@ func (e *Engine) prepareTask(req AddTaskRequest) (*Task, string, error) {
 		Headers:        headersCopy,
 		ConvertFormat:  convertFmt,
 		TargetFormat:   targetFmt,
-		OutputFormat:   outputFmt,
-		AudioBitrate:   audioBitrate,
-		YTDLPFormat:    ytdlpFmt,
-		Plan:           plan,
+		OutputFormat:      outputFmt,
+		AudioBitrate:      audioBitrate,
+		YTDLPFormat:       ytdlpFmt,
+		DownloadSubtitles: req.DownloadSubtitles,
+		SubtitleLangs:     subLangs,
+		Plan:              plan,
 		IsHLS:          plan == nil && req.AudioURL == "" && ytdlpFmt == "" && IsHLSURL(req.URL, ""),
 		CreatedAt:      time.Now(),
 		limiter:        e.limiter,
 		taskLimiter:    newRateLimiter(speedLimit * 1024),
+		hostLimits:     e.hostLimits,
 		retryLimit:     cfg.MaxRetries,
 		onStateDirty:   e.scheduleSave,
 	}
@@ -910,6 +920,7 @@ func (e *Engine) loadState() error {
 		t.ETA = 0
 		t.limiter = e.limiter
 		t.taskLimiter = newRateLimiter(t.SpeedLimitKBps * 1024)
+		t.hostLimits = e.hostLimits
 		t.retryLimit = e.config.MaxRetries
 		t.onStateDirty = e.scheduleSave
 		e.tasks = append(e.tasks, t)
@@ -917,6 +928,11 @@ func (e *Engine) loadState() error {
 	}
 
 	return nil
+}
+
+// HostLimits returns the engine's adaptive per-host connection limit store.
+func (e *Engine) HostLimits() *HostLimitStore {
+	return e.hostLimits
 }
 
 // Config returns the active config.
@@ -932,9 +948,7 @@ func (e *Engine) UpdateConfig(cfg Config) {
 	if cfg.MaxConcurrentDownloads <= 0 {
 		cfg.MaxConcurrentDownloads = 3
 	}
-	if cfg.DefaultSegments <= 0 {
-		cfg.DefaultSegments = 8
-	}
+	cfg.DefaultSegments = ClampSegmentConnections(cfg.DefaultSegments)
 	if cfg.MaxRetries < 0 {
 		cfg.MaxRetries = 0
 	}
@@ -1094,7 +1108,7 @@ func (e *Engine) loadConfig() {
 		e.config.MaxConcurrentDownloads = *pc.MaxConcurrentDownloads
 	}
 	if pc.DefaultSegments != nil && *pc.DefaultSegments > 0 {
-		e.config.DefaultSegments = *pc.DefaultSegments
+		e.config.DefaultSegments = ClampSegmentConnections(*pc.DefaultSegments)
 	}
 	if pc.MaxRetries != nil && *pc.MaxRetries >= 0 {
 		e.config.MaxRetries = *pc.MaxRetries

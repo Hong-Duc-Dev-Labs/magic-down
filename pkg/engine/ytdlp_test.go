@@ -2,6 +2,8 @@ package engine
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -254,4 +256,231 @@ func TestTaskRunYTDLPDownloadAndCancel(t *testing.T) {
 		t.Errorf("expected cancelled temp directory to be cleaned up")
 	}
 	_ = time.Now()
+}
+
+func TestMultiSiteDetectionAndNativeParserPreservation(t *testing.T) {
+	ytdlpSites := []string{
+		"https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+		"https://www.tiktok.com/@creator/video/7312345678901234567",
+		"https://www.instagram.com/reel/C1234567890/",
+		"https://www.twitch.tv/videos/2100000000",
+		"https://vimeo.com/76979871",
+		"https://www.dailymotion.com/video/x8abcde",
+		"https://soundcloud.com/artist/track-name",
+	}
+	for _, u := range ytdlpSites {
+		if !IsLikelyYTDLPSiteURL(u) {
+			t.Errorf("expected IsLikelyYTDLPSiteURL(%q) = true", u)
+		}
+		if IsNativeParserHost(u) {
+			t.Errorf("expected IsNativeParserHost(%q) = false", u)
+		}
+		if _, _, err := ValidateYTDLPURL(u); err != nil {
+			t.Errorf("ValidateYTDLPURL(%q) unexpected error: %v", u, err)
+		}
+	}
+
+	// Native-parser sites must NOT be hijacked by yt-dlp auto-detection
+	nativeSites := []string{
+		"https://www.bilibili.com/video/BV1xx411c7mD",
+		"https://weibo.com/tv/show/1034:4900000000000000",
+		"https://www.douyin.com/video/7200000000000000000",
+		"https://x.com/user/status/1234567890123456789",
+		"https://twitter.com/user/status/1234567890123456789",
+		"https://www.facebook.com/watch/?v=1234567890",
+	}
+	for _, u := range nativeSites {
+		if !IsNativeParserHost(u) {
+			t.Errorf("expected IsNativeParserHost(%q) = true", u)
+		}
+		if IsLikelyYTDLPSiteURL(u) {
+			t.Errorf("expected IsLikelyYTDLPSiteURL(%q) = false to preserve native parser", u)
+		}
+	}
+
+	// Direct files must NOT be classified as yt-dlp pages
+	directFiles := []string{
+		"https://vimeo.com/download/clip.mp4",
+		"https://cdn.tiktok.com/assets/video.mp4",
+		"https://example.com/archive.zip",
+	}
+	for _, u := range directFiles {
+		if IsLikelyYTDLPSiteURL(u) {
+			t.Errorf("expected direct file %q not to be classified as yt-dlp page", u)
+		}
+	}
+}
+
+func TestValidateSubtitleLangs(t *testing.T) {
+	for _, okVal := range []string{"", "vi,en", "en-US,vi", "zh-Hans,en", "all"} {
+		if _, err := ValidateSubtitleLangs(okVal); err != nil {
+			t.Errorf("ValidateSubtitleLangs(%q) unexpected error: %v", okVal, err)
+		}
+	}
+	for _, badVal := range []string{"--exec", "vi; rm -rf /", "vi en", "en$(whoami)"} {
+		if _, err := ValidateSubtitleLangs(badVal); err == nil {
+			t.Errorf("ValidateSubtitleLangs(%q) expected error, got nil", badVal)
+		}
+	}
+}
+
+func TestResolveMedia_MultiSiteAndPlaylistCap(t *testing.T) {
+	ClearYouTubeResolveCache()
+	origLocator := ytdlpLocator
+	origRunner := ytdlpJSONRunner
+	t.Cleanup(func() {
+		ytdlpLocator = origLocator
+		ytdlpJSONRunner = origRunner
+		ClearYouTubeResolveCache()
+	})
+	ytdlpLocator = func() (string, error) { return "mock-yt-dlp", nil }
+
+	// 1. Multi-site single video (Vimeo) with subtitles
+	vimeoJSON := []byte(`{
+		"id": "76979871",
+		"title": "The New Vimeo Player",
+		"extractor": "vimeo",
+		"extractor_key": "Vimeo",
+		"duration": 62,
+		"thumbnail": "https://i.vimeocdn.com/video/123.jpg",
+		"subtitles": {"en": [{"ext": "vtt"}], "vi": [{"ext": "srt"}]},
+		"automatic_captions": {"ja": [{"ext": "vtt"}]},
+		"formats": [
+			{"format_id":"hls-1080","ext":"mp4","width":1920,"height":1080,"fps":30,"vcodec":"avc1","acodec":"mp4a","tbr":4500,"filesize":35000000},
+			{"format_id":"hls-720","ext":"mp4","width":1280,"height":720,"fps":30,"vcodec":"avc1","acodec":"mp4a","tbr":2200,"filesize":18000000}
+		]
+	}`)
+	var seenArgs []string
+	ytdlpJSONRunner = func(ctx context.Context, path string, args []string) ([]byte, error) {
+		seenArgs = append([]string(nil), args...)
+		return vimeoJSON, nil
+	}
+
+	res, err := ResolveMedia(context.Background(), "https://vimeo.com/76979871")
+	if err != nil {
+		t.Fatalf("ResolveMedia(vimeo) failed: %v", err)
+	}
+	if res.IsPlaylist {
+		t.Fatalf("expected single video, got playlist")
+	}
+	if res.Extractor != "Vimeo" || res.Title != "The New Vimeo Player" {
+		t.Fatalf("unexpected vimeo metadata: %+v", res)
+	}
+	if !res.HasSubtitles || len(res.SubtitleLangs) != 3 {
+		t.Fatalf("expected 3 subtitle langs (en, ja, vi), got has=%v langs=%v", res.HasSubtitles, res.SubtitleLangs)
+	}
+	if len(res.Variants) != 2 || res.Variants[0].Source != "vimeo" {
+		t.Fatalf("unexpected vimeo variants: %+v", res.Variants)
+	}
+	if !strings.Contains(strings.Join(seenArgs, " "), "--flat-playlist") {
+		t.Errorf("expected --flat-playlist in ResolveMedia args: %v", seenArgs)
+	}
+
+	// 2. Playlist with > MaxPlaylistEntries (65 items) -> truncated safely to 50
+	entries := make([]map[string]any, 0, 65)
+	for i := 1; i <= 65; i++ {
+		entries = append(entries, map[string]any{
+			"id":       fmt.Sprintf("vid%08d", i),
+			"title":    fmt.Sprintf("Track %d", i),
+			"duration": 180 + i,
+		})
+	}
+	playlistPayload, _ := json.Marshal(map[string]any{
+		"_type":         "playlist",
+		"id":            "PL123456",
+		"title":         "Chill Coding Mix",
+		"extractor":     "youtube:tab",
+		"extractor_key": "YoutubeTab",
+		"entries":       entries,
+	})
+	ytdlpJSONRunner = func(ctx context.Context, path string, args []string) ([]byte, error) {
+		return playlistPayload, nil
+	}
+
+	plRes, err := ResolveMedia(context.Background(), "https://www.youtube.com/playlist?list=PL123456")
+	if err != nil {
+		t.Fatalf("ResolveMedia(playlist) failed: %v", err)
+	}
+	if !plRes.IsPlaylist || !plRes.Truncated || plRes.TotalEntries != 65 || len(plRes.Entries) != MaxPlaylistEntries {
+		t.Fatalf("unexpected playlist result: isPlaylist=%v truncated=%v total=%d len=%d",
+			plRes.IsPlaylist, plRes.Truncated, plRes.TotalEntries, len(plRes.Entries))
+	}
+	if plRes.Entries[0].URL != "https://www.youtube.com/watch?v=vid00000001" {
+		t.Errorf("expected YouTube entry URL to be synthesized from ID, got %q", plRes.Entries[0].URL)
+	}
+}
+
+func TestRunYTDLPDownload_MultiSiteWithSubtitles(t *testing.T) {
+	origLocator := ytdlpLocator
+	origRunner := ytdlpDownloadRunner
+	origFFmpeg := ffmpegLocator
+	t.Cleanup(func() {
+		ytdlpLocator = origLocator
+		ytdlpDownloadRunner = origRunner
+		ffmpegLocator = origFFmpeg
+	})
+
+	ytdlpLocator = func() (string, error) { return "mock-yt-dlp", nil }
+	ffmpegLocator = func() (string, error) { return "mock-ffmpeg", nil }
+
+	var capturedArgs []string
+	ytdlpDownloadRunner = func(ctx context.Context, path string, args []string, onLine func(string)) error {
+		capturedArgs = append([]string(nil), args...)
+		outIdx := -1
+		for i, a := range args {
+			if a == "-o" && i+1 < len(args) {
+				outIdx = i + 1
+				break
+			}
+		}
+		if outIdx < 0 {
+			t.Fatalf("missing -o in args: %v", args)
+		}
+		tmpDir := filepath.Dir(args[outIdx])
+		if err := os.WriteFile(filepath.Join(tmpDir, "output.mp4"), []byte("tiktok-video-bytes"), 0644); err != nil {
+			return err
+		}
+		if err := os.WriteFile(filepath.Join(tmpDir, "output.vi.srt"), []byte("1\n00:00:00,000 --> 00:00:02,000\nXin chao\n"), 0644); err != nil {
+			return err
+		}
+		return nil
+	}
+
+	tmpDir := t.TempDir()
+	savePath := filepath.Join(tmpDir, "tiktok_clip.mp4")
+	task := &Task{
+		ID:                "ytdlp-sub-1",
+		URL:               "https://www.tiktok.com/@creator/video/7312345678901234567",
+		Filename:          "tiktok_clip.mp4",
+		SavePath:          savePath,
+		PartPath:          savePath + ".magicpart",
+		YTDLPFormat:       DefaultYTDLPFormat,
+		DownloadSubtitles: true,
+		SubtitleLangs:     "vi,en",
+		Status:            StatusQueued,
+	}
+
+	if err := task.Start(context.Background(), nil, nil); err != nil {
+		t.Fatalf("task.Start failed: %v", err)
+	}
+	if task.GetStatus() != StatusCompleted {
+		t.Fatalf("expected StatusCompleted, got %s (err=%s)", task.GetStatus(), task.ErrorMessage)
+	}
+
+	joined := strings.Join(capturedArgs, " ")
+	for _, want := range []string{"--write-subs", "--write-auto-subs", "--sub-langs vi,en", "--sub-format srt/vtt/best"} {
+		if !strings.Contains(joined, want) {
+			t.Errorf("expected %q in yt-dlp args, got: %s", want, joined)
+		}
+	}
+
+	// Verify both video and sidecar subtitle were moved alongside savePath
+	if _, err := os.Stat(savePath); err != nil {
+		t.Fatalf("expected video output at %s: %v", savePath, err)
+	}
+	subPath := filepath.Join(tmpDir, "tiktok_clip.vi.srt")
+	subBytes, err := os.ReadFile(subPath)
+	if err != nil || !strings.Contains(string(subBytes), "Xin chao") {
+		t.Fatalf("expected sidecar subtitle at %s, err=%v content=%q", subPath, err, string(subBytes))
+	}
 }

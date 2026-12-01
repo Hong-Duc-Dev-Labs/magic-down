@@ -184,11 +184,21 @@ func (c *Client) SendHello(req HelloRequest) (*WelcomeResponse, error) {
 
 // ResolveYouTube asks the desktop app to resolve a YouTube URL via yt-dlp.
 func (c *Client) ResolveYouTube(rawURL string) (*ResolveYouTubeResponse, error) {
+	return c.resolveEndpoint("/youtube/resolve", rawURL)
+}
+
+// ResolveMedia asks the desktop app to resolve any yt-dlp supported URL (including
+// multi-site videos and playlists) via yt-dlp.
+func (c *Client) ResolveMedia(rawURL string) (*ResolveYouTubeResponse, error) {
+	return c.resolveEndpoint("/media/resolve", rawURL)
+}
+
+func (c *Client) resolveEndpoint(path, rawURL string) (*ResolveYouTubeResponse, error) {
 	data, err := json.Marshal(ResolveYouTubeRequest{URL: rawURL})
 	if err != nil {
 		return nil, fmt.Errorf("failed to marshal resolve request: %w", err)
 	}
-	req, err := http.NewRequest(http.MethodPost, c.baseURL+"/youtube/resolve", bytes.NewReader(data))
+	req, err := http.NewRequest(http.MethodPost, c.baseURL+path, bytes.NewReader(data))
 	if err != nil {
 		return nil, err
 	}
