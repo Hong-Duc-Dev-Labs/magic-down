@@ -287,3 +287,19 @@ func settingsTabButton(c *ui.Context, pal Palette, label string, active bool) bo
 	})
 	return btn.Clicked()
 }
+
+// saveDirInputRow renders a save-directory text input alongside a compact Browse folder button.
+func saveDirInputRow(c *ui.Context, pal Palette, value *string, browseDisabled bool) bool {
+	clicked := false
+	ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+		ui.TextInput(c, value).
+			Background(pal.InputBg).
+			Border(1, pal.Border).
+			Radius(7).
+			Grow(1)
+		if toolbarButton(c, pal, iconFolder, i18n.T("add.browse"), browseDisabled, false) {
+			clicked = true
+		}
+	})
+	return clicked
+}

@@ -308,10 +308,12 @@ func (a *App) renderBatchModal(c *ui.Context, pal Palette) {
 			// Save Dir
 			ui.Column(c).Gap(6).Children(func() {
 				ui.Text(c, i18n.T("add.savedir_label")).FontSize(12).FontWeight(600).TextColor(pal.TextSecondary)
-				ui.TextInput(c, &a.batchSaveDir).
-					Background(pal.InputBg).
-					Border(1, pal.Border).
-					Radius(7)
+				if saveDirInputRow(c, pal, &a.batchSaveDir, a.mainBrowseBusy.Load()) {
+					a.startMainBrowseFolder(a.batchSaveDir, func(dir string) {
+						a.batchSaveDir = dir
+						a.batchError = ""
+					})
+				}
 			})
 
 			if a.batchError != "" {

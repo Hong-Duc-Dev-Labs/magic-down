@@ -1,8 +1,10 @@
 package gui
 
 import (
+	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -57,14 +59,16 @@ func (m *mockToastWindowController) Invalidate() {
 }
 
 type mockDispatchToastController struct {
-	mu           sync.Mutex
-	bounds       ToastRect
-	updateCalls  atomic.Int32
-	showInactive atomic.Int32
-	hidden       atomic.Int32
-	invalidated  atomic.Int32
-	visible      atomic.Bool
-	queue        []func()
+	mu             sync.Mutex
+	bounds         ToastRect
+	updateCalls    atomic.Int32
+	showInactive   atomic.Int32
+	hidden         atomic.Int32
+	invalidated    atomic.Int32
+	visible        atomic.Bool
+	topmostHistory []bool
+	queue          []func()
+	updateSignal   chan struct{}
 }
 
 func (m *mockDispatchToastController) SetBounds(r ToastRect) {
@@ -82,11 +86,30 @@ func (m *mockDispatchToastController) Hide() {
 }
 func (m *mockDispatchToastController) IsVisible() bool { return m.visible.Load() }
 func (m *mockDispatchToastController) Invalidate()     { m.invalidated.Add(1) }
+func (m *mockDispatchToastController) SetAlwaysOnTop(v bool) {
+	m.mu.Lock()
+	m.topmostHistory = append(m.topmostHistory, v)
+	m.mu.Unlock()
+}
+func (m *mockDispatchToastController) getTopmostHistory() []bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := make([]bool, len(m.topmostHistory))
+	copy(out, m.topmostHistory)
+	return out
+}
 func (m *mockDispatchToastController) Update(fn func()) {
 	m.updateCalls.Add(1)
 	m.mu.Lock()
 	m.queue = append(m.queue, fn)
+	sig := m.updateSignal
 	m.mu.Unlock()
+	if sig != nil {
+		select {
+		case sig <- struct{}{}:
+		default:
+		}
+	}
 }
 func (m *mockDispatchToastController) drainOnUIThread() {
 	for {
@@ -543,5 +566,265 @@ func TestToastPopupPreserves32SegmentsAndSubtitles(t *testing.T) {
 	}
 	if !task.DownloadSubtitles || task.SubtitleLangs != "vi,en" {
 		t.Fatalf("expected DownloadSubtitles=true and SubtitleLangs=vi,en, got %v / %q", task.DownloadSubtitles, task.SubtitleLangs)
+	}
+}
+
+func waitForToastUpdateSignal(t *testing.T, sig <-chan struct{}) {
+	t.Helper()
+	select {
+	case <-sig:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for toast UI-thread update")
+	}
+}
+
+func TestToastBrowseFolderUpdatesSaveDirAndRestoresTopmost(t *testing.T) {
+	prevLang := i18n.CurrentLang()
+	defer i18n.SetLang(prevLang)
+
+	tempDir := t.TempDir()
+	cfg := engine.DefaultConfig(tempDir, filepath.Join(tempDir, "state.json"))
+	cfg.Language = string(i18n.LangEN)
+	eng, err := engine.NewEngine(cfg)
+	if err != nil {
+		t.Fatalf("NewEngine failed: %v", err)
+	}
+	defer eng.Close()
+
+	app := NewApp(eng, nil)
+	i18n.SetLang(i18n.LangEN)
+	updateSig := make(chan struct{}, 4)
+	toastWin := &mockDispatchToastController{updateSignal: updateSig}
+	toastWin.SetAlwaysOnTop(true)
+	app.SetToastWindowController(toastWin)
+	app.SetToastWorkAreaProvider(func() ToastRect {
+		return ToastRect{X: 0, Y: 0, Width: 1920, Height: 1040}
+	})
+
+	pickedDir := filepath.Join(tempDir, "CustomMovies")
+	var gotInitialDir, gotTitle string
+	var topmostDuringPick []bool
+	app.pickFolderFn = func(initialDir, title string) (string, error) {
+		gotInitialDir = initialDir
+		gotTitle = title
+		topmostDuringPick = toastWin.getTopmostHistory()
+		return pickedDir, nil
+	}
+
+	app.openIncomingToastOnUIThread(ipc.AddDownloadRequest{
+		URL:      "https://example.com/movie.mp4",
+		Filename: "movie.mp4",
+		SaveDir:  tempDir,
+	}, toastWin)
+
+	tester := ui.NewTester(app.ToastView, toastWin.bounds.Width, toastWin.bounds.Height)
+	tester.SetScale(1)
+	tester.Frame()
+
+	if err := tester.Click("Browse"); err != nil {
+		t.Fatalf("expected Browse button in EN toast, got error: %v", err)
+	}
+
+	waitForToastUpdateSignal(t, updateSig)
+	toastWin.drainOnUIThread()
+
+	if gotInitialDir != tempDir {
+		t.Fatalf("expected initialDir=%q, got %q", tempDir, gotInitialDir)
+	}
+	if gotTitle != i18n.T("add.browse_title") {
+		t.Fatalf("expected title=%q, got %q", i18n.T("add.browse_title"), gotTitle)
+	}
+	if len(topmostDuringPick) < 2 || topmostDuringPick[len(topmostDuringPick)-1] != false {
+		t.Fatalf("expected topmost=false while picker open, got history %v", topmostDuringPick)
+	}
+	history := toastWin.getTopmostHistory()
+	if len(history) < 3 || !history[len(history)-1] {
+		t.Fatalf("expected topmost restored to true after picker, got history %v", history)
+	}
+	if app.toastIncoming == nil || app.toastIncoming.saveDir != pickedDir || !app.toastIncoming.customSaveDir {
+		t.Fatalf("expected saveDir updated to %q with customSaveDir=true, got %+v", pickedDir, app.toastIncoming)
+	}
+
+	// Editing filename after picking a custom folder must preserve the picked folder.
+	app.toastIncoming.filename = "renamed_movie.mkv"
+	tester.Frame()
+	if app.toastIncoming.saveDir != pickedDir {
+		t.Fatalf("expected custom saveDir %q preserved after filename change, got %q", pickedDir, app.toastIncoming.saveDir)
+	}
+
+	// Vietnamese locale renders short Browse label cleanly without error.
+	i18n.SetLang(i18n.LangVI)
+	tester.Frame()
+	if !tester.HasText(i18n.T("add.browse")) {
+		t.Fatalf("expected VI browse button text %q in toast", i18n.T("add.browse"))
+	}
+}
+
+func TestToastBrowseFolderCancelPreservesSaveDir(t *testing.T) {
+	tempDir := t.TempDir()
+	eng, err := engine.NewEngine(engine.DefaultConfig(tempDir, filepath.Join(tempDir, "state.json")))
+	if err != nil {
+		t.Fatalf("NewEngine failed: %v", err)
+	}
+	defer eng.Close()
+
+	app := NewApp(eng, nil)
+	updateSig := make(chan struct{}, 4)
+	toastWin := &mockDispatchToastController{updateSignal: updateSig}
+	toastWin.SetAlwaysOnTop(true)
+	app.SetToastWindowController(toastWin)
+
+	app.pickFolderFn = func(initialDir, title string) (string, error) {
+		return "", nil // user canceled
+	}
+
+	origDir := filepath.Join(tempDir, "Original")
+	app.openIncomingToastOnUIThread(ipc.AddDownloadRequest{
+		URL:      "https://example.com/archive.zip",
+		Filename: "archive.zip",
+		SaveDir:  origDir,
+	}, toastWin)
+
+	app.startToastBrowseFolder()
+	waitForToastUpdateSignal(t, updateSig)
+	toastWin.drainOnUIThread()
+
+	if app.toastIncoming == nil || app.toastIncoming.saveDir != origDir {
+		t.Fatalf("expected saveDir unchanged (%q), got %+v", origDir, app.toastIncoming)
+	}
+	if app.toastIncoming.customSaveDir {
+		t.Fatalf("expected customSaveDir=false on cancel")
+	}
+	if app.toastIncoming.errMsg != "" {
+		t.Fatalf("expected no errMsg on cancel, got %q", app.toastIncoming.errMsg)
+	}
+	history := toastWin.getTopmostHistory()
+	if len(history) == 0 || !history[len(history)-1] {
+		t.Fatalf("expected topmost restored to true after cancel, got %v", history)
+	}
+}
+
+func TestToastBrowseFolderErrorSetsErrMsgAndPreservesSaveDir(t *testing.T) {
+	tempDir := t.TempDir()
+	eng, err := engine.NewEngine(engine.DefaultConfig(tempDir, filepath.Join(tempDir, "state.json")))
+	if err != nil {
+		t.Fatalf("NewEngine failed: %v", err)
+	}
+	defer eng.Close()
+
+	app := NewApp(eng, nil)
+	updateSig := make(chan struct{}, 4)
+	toastWin := &mockDispatchToastController{updateSignal: updateSig}
+	toastWin.SetAlwaysOnTop(true)
+	app.SetToastWindowController(toastWin)
+
+	app.pickFolderFn = func(initialDir, title string) (string, error) {
+		return "", errors.New("COM dialog failed")
+	}
+
+	origDir := filepath.Join(tempDir, "Original")
+	app.openIncomingToastOnUIThread(ipc.AddDownloadRequest{
+		URL:      "https://example.com/archive.zip",
+		Filename: "archive.zip",
+		SaveDir:  origDir,
+	}, toastWin)
+
+	app.startToastBrowseFolder()
+	waitForToastUpdateSignal(t, updateSig)
+	toastWin.drainOnUIThread()
+
+	if app.toastIncoming == nil || app.toastIncoming.saveDir != origDir {
+		t.Fatalf("expected saveDir preserved (%q), got %+v", origDir, app.toastIncoming)
+	}
+	if app.toastIncoming.errMsg != "COM dialog failed" {
+		t.Fatalf("expected errMsg='COM dialog failed', got %q", app.toastIncoming.errMsg)
+	}
+	history := toastWin.getTopmostHistory()
+	if len(history) == 0 || !history[len(history)-1] {
+		t.Fatalf("expected topmost restored to true on error, got %v", history)
+	}
+}
+
+func TestToastBrowseFolderConcurrencyGuardAndDismissedToast(t *testing.T) {
+	tempDir := t.TempDir()
+	eng, err := engine.NewEngine(engine.DefaultConfig(tempDir, filepath.Join(tempDir, "state.json")))
+	if err != nil {
+		t.Fatalf("NewEngine failed: %v", err)
+	}
+	defer eng.Close()
+
+	app := NewApp(eng, nil)
+	updateSig := make(chan struct{}, 4)
+	toastWin := &mockDispatchToastController{updateSignal: updateSig}
+	toastWin.SetAlwaysOnTop(true)
+	app.SetToastWindowController(toastWin)
+
+	started := make(chan struct{})
+	release := make(chan struct{})
+	var calls atomic.Int32
+	app.pickFolderFn = func(initialDir, title string) (string, error) {
+		if calls.Add(1) == 1 {
+			close(started)
+		}
+		<-release
+		return filepath.Join(tempDir, "LatePick"), nil
+	}
+
+	app.openIncomingToastOnUIThread(ipc.AddDownloadRequest{
+		URL:      "https://example.com/file.zip",
+		Filename: "file.zip",
+		SaveDir:  tempDir,
+	}, toastWin)
+
+	app.startToastBrowseFolder()
+	select {
+	case <-started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for picker to start")
+	}
+
+	// Second click while picker is open must be ignored.
+	app.startToastBrowseFolder()
+	if calls.Load() != 1 {
+		t.Fatalf("expected concurrent browse click ignored, got %d calls", calls.Load())
+	}
+
+	// Dismiss toast while picker is still open.
+	app.DismissToast()
+	close(release)
+
+	waitForToastUpdateSignal(t, updateSig)
+	toastWin.drainOnUIThread()
+
+	if app.toastBrowseBusy.Load() {
+		t.Fatalf("expected toastBrowseBusy reset after picker finished")
+	}
+	if app.toastKind != toastKindNone || app.toastIncoming != nil {
+		t.Fatalf("expected dismissed toast to stay closed, got kind=%v incoming=%+v", app.toastKind, app.toastIncoming)
+	}
+	history := toastWin.getTopmostHistory()
+	if len(history) == 0 || !history[len(history)-1] {
+		t.Fatalf("expected topmost restored even when toast dismissed mid-pick, got %v", history)
+	}
+}
+
+func TestResolveInitialPickerDir(t *testing.T) {
+	tempDir := t.TempDir()
+	existingSub := filepath.Join(tempDir, "Existing")
+	if err := os.MkdirAll(existingSub, 0o755); err != nil {
+		t.Fatalf("MkdirAll failed: %v", err)
+	}
+
+	if got := resolveInitialPickerDir(existingSub); got != existingSub {
+		t.Fatalf("expected %q for existing dir, got %q", existingSub, got)
+	}
+
+	nonexistentNested := filepath.Join(existingSub, "Videos", "Nested")
+	if got := resolveInitialPickerDir(nonexistentNested); got != existingSub {
+		t.Fatalf("expected nearest existing parent %q, got %q", existingSub, got)
+	}
+
+	if got := resolveInitialPickerDir(""); got == "" {
+		t.Fatalf("expected fallback home dir for empty input, got empty string")
 	}
 }

@@ -52,6 +52,10 @@ type ToastWindowController interface {
 	Invalidate()
 }
 
+type alwaysOnTopController interface {
+	SetAlwaysOnTop(v bool)
+}
+
 type toastKind int
 
 const (
@@ -78,6 +82,7 @@ type toastIncomingState struct {
 	filename       string
 	category       string
 	saveDir        string
+	customSaveDir  bool
 	segments       int
 	lastAutoTarget string
 	errMsg         string
@@ -538,6 +543,59 @@ func (a *App) submitToastIncomingDownload(autoStart bool) {
 	a.invalidateUI()
 }
 
+func (a *App) setToastAlwaysOnTop(v bool) {
+	if topCtrl, ok := a.toastController().(alwaysOnTopController); ok {
+		topCtrl.SetAlwaysOnTop(v)
+	}
+}
+
+func (a *App) startToastBrowseFolder() {
+	if a.pickFolderFn == nil {
+		return
+	}
+	st := a.toastIncoming
+	if a.toastKind != toastKindIncoming || st == nil {
+		return
+	}
+	if !a.toastBrowseBusy.CompareAndSwap(false, true) {
+		return
+	}
+
+	picker := a.pickFolderFn
+	initialDir := st.saveDir
+	title := i18n.T("add.browse_title")
+
+	// Temporarily drop HWND_TOPMOST on the toast so Windows' native folder
+	// picker dialog is never obscured behind the bottom-right popup.
+	a.setToastAlwaysOnTop(false)
+
+	go func() {
+		defer a.toastBrowseBusy.Store(false)
+		chosen, err := picker(initialDir, title)
+		a.toastBrowseBusy.Store(false)
+
+		a.dispatchToastAction(func(ctrl ToastWindowController) {
+			if topCtrl, ok := ctrl.(alwaysOnTopController); ok {
+				topCtrl.SetAlwaysOnTop(true)
+			}
+			if a.toastKind != toastKindIncoming || a.toastIncoming != st {
+				return
+			}
+			if err != nil {
+				st.errMsg = err.Error()
+				a.positionAndShowToastOnUIThread(ctrl)
+				return
+			}
+			if trimmed := strings.TrimSpace(chosen); trimmed != "" {
+				st.saveDir = trimmed
+				st.customSaveDir = true
+				st.errMsg = ""
+			}
+			a.positionAndShowToastOnUIThread(ctrl)
+		})
+	}()
+}
+
 func (a *App) pendingIncomingCount() int {
 	a.pendingMu.Lock()
 	n := len(a.pendingIncoming)
@@ -656,7 +714,9 @@ func (a *App) renderIncomingToast(c *ui.Context, pal Palette) {
 			detectedCat = engine.CategoryVideo
 		}
 		st.category = detectedCat
-		st.saveDir = engine.ResolveSaveDir(cfg.DownloadDir, detectedCat, cfg.AutoCategorize)
+		if !st.customSaveDir {
+			st.saveDir = engine.ResolveSaveDir(cfg.DownloadDir, detectedCat, cfg.AutoCategorize)
+		}
 	}
 
 	queued := a.pendingIncomingCount()
@@ -721,10 +781,9 @@ func (a *App) renderIncomingToast(c *ui.Context, pal Palette) {
 
 			ui.Column(c).Gap(4).Children(func() {
 				ui.Text(c, i18n.T("add.savedir_label")).FontSize(11).FontWeight(600).TextColor(pal.TextSecondary)
-				ui.TextInput(c, &st.saveDir).
-					Background(pal.InputBg).
-					Border(1, pal.Border).
-					Radius(7)
+				if saveDirInputRow(c, pal, &st.saveDir, a.toastBrowseBusy.Load()) {
+					a.startToastBrowseFolder()
+				}
 			})
 
 			if st.errMsg != "" {

@@ -147,6 +147,9 @@ type App struct {
 	toastDupTask    *engine.Task
 	toastDupReq     *engine.AddTaskRequest
 	toastIncoming   *toastIncomingState
+	pickFolderFn    func(initialDir, title string) (string, error)
+	toastBrowseBusy atomic.Bool
+	mainBrowseBusy  atomic.Bool
 
 	// Task Details, Live Segment Visualizer & Checksum modal state
 	detailsTaskID        string
@@ -191,6 +194,7 @@ type App struct {
 	inputFilename      string
 	inputCategory      string
 	inputSaveDir       string
+	inputCustomSaveDir bool
 	inputSegments      int
 	inputEstimatedSize int64
 	inputReferrer      string
@@ -328,6 +332,7 @@ func NewApp(eng *engine.Engine, srv *ipc.Server) *App {
 		detectBrowsersFn:          nativemessaging.DetectInstalledBrowsers,
 		integrateBrowsersFn:       nativemessaging.IntegrateBrowsers,
 		bringToForegroundFn:       bringWindowToForeground,
+		pickFolderFn:              pickFolderDialog,
 		selectedBrowsers:          make(map[string]bool),
 		browserResults:            make(map[string]nativemessaging.BrowserInstallResult),
 		browserConnStates:         make(map[string]nativemessaging.ExtensionConnectionState),
@@ -737,6 +742,7 @@ func (a *App) openIncomingDownloadDialog(req ipc.AddDownloadRequest) {
 	a.inputFilename = filename
 	a.inputCategory = cat
 	a.inputSaveDir = saveDir
+	a.inputCustomSaveDir = false
 	a.inputSegments = segs
 	a.lastAutoTarget = a.inputFilename + "|" + a.inputURL
 	a.addError = ""
@@ -778,6 +784,33 @@ func (a *App) dispatchWindowAction(fn func(WindowController)) {
 		return
 	}
 	fn(ctrl)
+}
+
+func (a *App) startMainBrowseFolder(initialDir string, apply func(dir string)) {
+	if a.pickFolderFn == nil || apply == nil {
+		return
+	}
+	if !a.mainBrowseBusy.CompareAndSwap(false, true) {
+		return
+	}
+	picker := a.pickFolderFn
+	title := i18n.T("add.browse_title")
+
+	go func() {
+		defer a.mainBrowseBusy.Store(false)
+		chosen, err := picker(initialDir, title)
+		a.mainBrowseBusy.Store(false)
+		trimmed := ""
+		if err == nil {
+			trimmed = strings.TrimSpace(chosen)
+		}
+		a.dispatchWindowAction(func(ctrl WindowController) {
+			if trimmed != "" {
+				apply(trimmed)
+			}
+			ctrl.Invalidate()
+		})
+	}()
 }
 
 // SetMaximized updates the cached maximize state (wired from Window.OnMaximize/OnUnmaximize).
@@ -1015,6 +1048,7 @@ func (a *App) openAddModal() {
 	a.inputFilename = ""
 	a.inputCategory = engine.CategoryOther
 	a.inputSaveDir = engine.ResolveSaveDir(cfg.DownloadDir, a.inputCategory, cfg.AutoCategorize)
+	a.inputCustomSaveDir = false
 	a.inputSegments = cfg.DefaultSegments
 	if a.inputSegments != 4 && a.inputSegments != 8 && a.inputSegments != 16 && a.inputSegments != 32 {
 		a.inputSegments = 8
@@ -1700,7 +1734,9 @@ func (a *App) renderAddModal(c *ui.Context, pal Palette) {
 					detectedCat = engine.CategoryVideo
 				}
 				a.inputCategory = detectedCat
-				a.inputSaveDir = engine.ResolveSaveDir(cfg.DownloadDir, detectedCat, cfg.AutoCategorize)
+				if !a.inputCustomSaveDir {
+					a.inputSaveDir = engine.ResolveSaveDir(cfg.DownloadDir, detectedCat, cfg.AutoCategorize)
+				}
 			}
 
 			// Modal Header
@@ -1840,6 +1876,7 @@ func (a *App) renderAddModal(c *ui.Context, pal Palette) {
 						if segmentOption(c, pal, i18n.T("cat."+cat), a.inputCategory == cat) {
 							a.inputCategory = cat
 							a.inputSaveDir = engine.ResolveSaveDir(cfg.DownloadDir, cat, cfg.AutoCategorize)
+							a.inputCustomSaveDir = false
 						}
 					}
 				})
@@ -1848,10 +1885,13 @@ func (a *App) renderAddModal(c *ui.Context, pal Palette) {
 			// Save Dir
 			ui.Column(c).Gap(6).Children(func() {
 				ui.Text(c, i18n.T("add.savedir_label")).FontSize(12).FontWeight(600).TextColor(pal.TextSecondary)
-				ui.TextInput(c, &a.inputSaveDir).
-					Background(pal.InputBg).
-					Border(1, pal.Border).
-					Radius(7)
+				if saveDirInputRow(c, pal, &a.inputSaveDir, a.mainBrowseBusy.Load()) {
+					a.startMainBrowseFolder(a.inputSaveDir, func(dir string) {
+						a.inputSaveDir = dir
+						a.inputCustomSaveDir = true
+						a.addError = ""
+					})
+				}
 			})
 
 			// Subtitles option (shown for yt-dlp media URLs)
@@ -2265,10 +2305,12 @@ func (a *App) renderSettingsDownloadsTab(c *ui.Context, pal Palette) {
 	// Download Directory
 	ui.Column(c).Gap(6).Children(func() {
 		ui.Text(c, i18n.T("settings.download_dir")).FontSize(12).FontWeight(600).TextColor(pal.TextSecondary)
-		ui.TextInput(c, &a.settingDownloadDir).
-			Background(pal.InputBg).
-			Border(1, pal.Border).
-			Radius(7)
+		if saveDirInputRow(c, pal, &a.settingDownloadDir, a.mainBrowseBusy.Load()) {
+			a.startMainBrowseFolder(a.settingDownloadDir, func(dir string) {
+				a.settingDownloadDir = dir
+				a.settingsError = ""
+			})
+		}
 	})
 
 	// Auto-Categorize toggle
@@ -3377,10 +3419,12 @@ func (a *App) renderOnboardingModal(c *ui.Context, pal Palette) {
 			// Default Download Directory
 			ui.Column(c).Gap(6).Children(func() {
 				ui.Text(c, i18n.T("onboarding.download_folder")).FontSize(12).FontWeight(600).TextColor(pal.TextSecondary)
-				ui.TextInput(c, &a.onboardingDownloadDir).
-					Background(pal.InputBg).
-					Border(1, pal.Border).
-					Radius(7)
+				if saveDirInputRow(c, pal, &a.onboardingDownloadDir, a.mainBrowseBusy.Load()) {
+					a.startMainBrowseFolder(a.onboardingDownloadDir, func(dir string) {
+						a.onboardingDownloadDir = dir
+						a.onboardingError = ""
+					})
+				}
 			})
 
 			// Auto-Categorize

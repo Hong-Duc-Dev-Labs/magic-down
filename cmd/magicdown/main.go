@@ -30,9 +30,10 @@ func (t *mygoToastWindow) SetBounds(r gui.ToastRect) {
 }
 func (t *mygoToastWindow) ShowInactive()      { t.win.ShowInactive() }
 func (t *mygoToastWindow) Hide()              { t.win.Hide() }
-func (t *mygoToastWindow) IsVisible() bool    { return t.win.IsVisible() }
-func (t *mygoToastWindow) Invalidate()        { t.win.Invalidate() }
-func (t *mygoToastWindow) Update(fn func())   { t.win.Update(fn) }
+func (t *mygoToastWindow) IsVisible() bool       { return t.win.IsVisible() }
+func (t *mygoToastWindow) Invalidate()           { t.win.Invalidate() }
+func (t *mygoToastWindow) Update(fn func())      { t.win.Update(fn) }
+func (t *mygoToastWindow) SetAlwaysOnTop(v bool) { t.win.SetAlwaysOnTop(v) }
 
 func main() {
 	// Support running as Chrome/Edge Native Messaging host via subcommand:
