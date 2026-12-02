@@ -61,6 +61,8 @@ func main() {
 	if !mygo.App.RequestSingleInstanceLock() {
 		return
 	}
+	releaseMutex := acquireInstanceMutex()
+	defer releaseMutex()
 
 	// Resolve download directory and state file path
 	dlDir := *downloadDir

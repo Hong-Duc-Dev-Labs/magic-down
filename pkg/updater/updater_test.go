@@ -196,6 +196,8 @@ func TestBuildApplyScript(t *testing.T) {
 		"$TargetPid = 4242",
 		"magicdown-host",
 		"magicdown.exe",
+		"NormalizedInstallDir",
+		"Wait-Process",
 		"extension",
 		"Start-Process",
 	} {

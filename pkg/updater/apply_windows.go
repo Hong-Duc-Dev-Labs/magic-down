@@ -36,9 +36,21 @@ for ($i = 0; $i -lt 150; $i++) {
     }
     Start-Sleep -Milliseconds 200
 }
+if (Get-Process -Id $TargetPid -ErrorAction SilentlyContinue) {
+    Stop-Process -Id $TargetPid -Force -ErrorAction SilentlyContinue
+    Wait-Process -Id $TargetPid -Timeout 5 -ErrorAction SilentlyContinue
+}
 
-# Stop magicdown-host.exe if running so it can be replaced cleanly
-Get-Process -Name 'magicdown-host' -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+# Stop any remaining magicdown.exe (including "magicdown.exe host") or magicdown-host.exe
+# inside $InstallDir so binaries can be replaced without Access Denied (code 5).
+$NormalizedInstallDir = [System.IO.Path]::GetFullPath($InstallDir).TrimEnd('\') + '\'
+$StrayProcs = Get-Process -Name 'magicdown', 'magicdown-host' -ErrorAction SilentlyContinue | Where-Object {
+    $_.Path -and $_.Path.StartsWith($NormalizedInstallDir, [System.StringComparison]::OrdinalIgnoreCase)
+}
+if ($StrayProcs) {
+    $StrayProcs | Stop-Process -Force -ErrorAction SilentlyContinue
+    $StrayProcs | Wait-Process -Timeout 5 -ErrorAction SilentlyContinue
+}
 Start-Sleep -Milliseconds 250
 
 New-Item -ItemType Directory -Force -Path $InstallDir | Out-Null
@@ -46,7 +58,14 @@ New-Item -ItemType Directory -Force -Path $InstallDir | Out-Null
 foreach ($bin in @('magicdown.exe', 'magicdown-host.exe', 'magicdown.ico')) {
     $src = Join-Path $StagingDir $bin
     if (Test-Path $src) {
-        Copy-Item -Path $src -Destination (Join-Path $InstallDir $bin) -Force
+        $dst = Join-Path $InstallDir $bin
+        for ($attempt = 0; $attempt -lt 5; $attempt++) {
+            Copy-Item -Path $src -Destination $dst -Force -ErrorAction SilentlyContinue
+            if ($?) {
+                break
+            }
+            Start-Sleep -Milliseconds 300
+        }
     }
 }
 
