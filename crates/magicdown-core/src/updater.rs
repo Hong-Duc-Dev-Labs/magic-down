@@ -17,7 +17,7 @@ use thiserror::Error;
 
 /// Default GitHub repository (`owner/repo`) queried for releases.
 /// Can be overridden at runtime via `MAGICDOWN_UPDATE_REPO`.
-pub const DEFAULT_GITHUB_REPO: &str = "hongducdev/MagicDownGPUI";
+pub const DEFAULT_GITHUB_REPO: &str = "Hong-Duc-Dev-Labs/magic-down";
 pub const INSTALLER_ASSET_NAME: &str = "MagicDown-Setup-x64.exe";
 pub const CHECKSUMS_ASSET_NAME: &str = "SHA256SUMS.txt";
 
@@ -674,17 +674,17 @@ mod tests {
     fn parses_github_release_json_and_skipped_flag() {
         let json = r#"{
             "tag_name": "v0.3.0",
-            "html_url": "https://github.com/hongducdev/MagicDownGPUI/releases/tag/v0.3.0",
+            "html_url": "https://github.com/Hong-Duc-Dev-Labs/magic-down/releases/tag/v0.3.0",
             "body": "Release notes here",
             "published_at": "2026-12-08T10:00:00Z",
             "assets": [
                 {
                     "name": "MagicDown-Setup-x64.exe",
-                    "browser_download_url": "https://github.com/hongducdev/MagicDownGPUI/releases/download/v0.3.0/MagicDown-Setup-x64.exe"
+                    "browser_download_url": "https://github.com/Hong-Duc-Dev-Labs/magic-down/releases/download/v0.3.0/MagicDown-Setup-x64.exe"
                 },
                 {
                     "name": "SHA256SUMS.txt",
-                    "browser_download_url": "https://github.com/hongducdev/MagicDownGPUI/releases/download/v0.3.0/SHA256SUMS.txt"
+                    "browser_download_url": "https://github.com/Hong-Duc-Dev-Labs/magic-down/releases/download/v0.3.0/SHA256SUMS.txt"
                 }
             ]
         }"#;
@@ -821,8 +821,8 @@ mod tests {
         assert!(matches!(untrusted_public, UpdateError::UntrustedOrigin(_)));
 
         let http_github = UpdateInfo {
-            installer_url: Some("http://github.com/hongducdev/MagicDownGPUI/releases/download/v0.2.0/MagicDown-Setup-x64.exe".into()),
-            checksums_url: Some("https://github.com/hongducdev/MagicDownGPUI/releases/download/v0.2.0/SHA256SUMS.txt".into()),
+            installer_url: Some("http://github.com/Hong-Duc-Dev-Labs/magic-down/releases/download/v0.2.0/MagicDown-Setup-x64.exe".into()),
+            checksums_url: Some("https://github.com/Hong-Duc-Dev-Labs/magic-down/releases/download/v0.2.0/SHA256SUMS.txt".into()),
             ..valid_info.clone()
         };
         let untrusted_http =
@@ -832,7 +832,7 @@ mod tests {
         assert!(matches!(untrusted_http, UpdateError::UntrustedOrigin(_)));
 
         // Trusted HTTPS GitHub release hosts pass URL validation
-        assert!(validate_trusted_update_url("https://github.com/hongducdev/MagicDownGPUI/releases/download/v0.2.0/SHA256SUMS.txt").is_ok());
+        assert!(validate_trusted_update_url("https://github.com/Hong-Duc-Dev-Labs/magic-down/releases/download/v0.2.0/SHA256SUMS.txt").is_ok());
         assert!(validate_trusted_update_url("https://objects.githubusercontent.com/github-production-release-asset/123").is_ok());
         assert!(validate_trusted_update_url("https://release-assets.githubusercontent.com/asset/123").is_ok());
         assert!(validate_trusted_update_url("https://github.com.evil.example/a").is_err());

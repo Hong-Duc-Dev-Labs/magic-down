@@ -39,6 +39,17 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
+          name: Magic Down ${{ github.ref_name }} for Windows x64
+          make_latest: "true"
+          fail_on_unmatched_files: true
+          body: |
+            Magic Down for Windows x64 includes a desktop download manager, a background service, a command-line client, and browser integration.
+
+            - Run **MagicDown-Setup-x64.exe** to install the app, or extract **MagicDown-win-x64.zip** and launch `magicdown-daemon.exe` for portable use.
+            - The Chrome ZIP and Firefox XPI are also available separately. The portable archive includes unpacked extensions for manual loading.
+            - Compare the SHA-256 hash of your download with **SHA256SUMS.txt**.
+
+            The updater and installer now point to Hong-Duc-Dev-Labs/magic-down. If an older version cannot find this release, download the installer manually.
           files: |
             dist/MagicDown-Setup-x64.exe
             dist/MagicDown-win-x64.zip

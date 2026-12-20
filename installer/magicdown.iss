@@ -3,7 +3,7 @@
 ; Supports silent auto-updates: MagicDown-Setup-x64.exe /SILENT /CLOSEAPPLICATIONS /RESTARTAPPLICATIONS
 
 #ifndef MyAppVersion
-  #define MyAppVersion "0.1.0"
+  #define MyAppVersion "0.1.7"
 #endif
 
 #ifndef SourceDir
@@ -16,7 +16,7 @@
 
 #define MyAppName "Magic Down"
 #define MyAppPublisher "Magic Down Contributors"
-#define MyAppURL "https://github.com/hongducdev/MagicDownGPUI"
+#define MyAppURL "https://github.com/Hong-Duc-Dev-Labs/magic-down"
 #define MyAppExeName "magicdown-daemon.exe"
 
 [Setup]

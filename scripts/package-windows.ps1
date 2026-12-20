@@ -53,8 +53,10 @@ try {
     try {
         npm ci --no-audit --no-fund
         Assert-NativeSuccess "npm ci"
-        npm run build
-        Assert-NativeSuccess "npm run build"
+        node scripts/build.mjs chrome
+        Assert-NativeSuccess "build Chrome extension"
+        node scripts/build.mjs firefox
+        Assert-NativeSuccess "build Firefox extension"
     } finally {
         Pop-Location
     }
@@ -64,7 +66,7 @@ try {
     $Meta = $MetaJson | ConvertFrom-Json
     $TargetDir = $Meta.target_directory
     $AppVersion = ($Meta.packages | Where-Object { $_.name -eq "magicdown-daemon" } | Select-Object -First 1).version
-    if (-not $AppVersion) { $AppVersion = "0.1.0" }
+    if (-not $AppVersion) { $AppVersion = "0.1.7" }
 
     $DistDir = Join-Path $Root "dist"
     $OutDir = Join-Path $DistDir "MagicDown-win-x64"

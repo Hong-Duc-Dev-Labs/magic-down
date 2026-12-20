@@ -2052,15 +2052,15 @@ mod tests {
             current_version: "0.1.0".into(),
             latest_version: "0.2.0".into(),
             update_available: true,
-            release_url: "https://github.com/hongducdev/MagicDownGPUI/releases/tag/v0.2.0".into(),
+            release_url: "https://github.com/Hong-Duc-Dev-Labs/magic-down/releases/tag/v0.2.0".into(),
             release_notes: Some("Installer + auto-updater".into()),
             installer_url: Some(
-                "https://github.com/hongducdev/MagicDownGPUI/releases/download/v0.2.0/MagicDown-Setup-x64.exe"
+                "https://github.com/Hong-Duc-Dev-Labs/magic-down/releases/download/v0.2.0/MagicDown-Setup-x64.exe"
                     .into(),
             ),
             installer_filename: Some("MagicDown-Setup-x64.exe".into()),
             checksums_url: Some(
-                "https://github.com/hongducdev/MagicDownGPUI/releases/download/v0.2.0/SHA256SUMS.txt"
+                "https://github.com/Hong-Duc-Dev-Labs/magic-down/releases/download/v0.2.0/SHA256SUMS.txt"
                     .into(),
             ),
             published_at: Some("2026-12-08T12:00:00Z".into()),
