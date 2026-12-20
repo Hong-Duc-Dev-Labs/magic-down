@@ -1,0 +1,12 @@
+/target
+Cargo.lock
+*.db
+*.db-wal
+*.db-shm
+bridge.json
+dist/
+extension/node_modules/
+extension/dist/
+scripts/fxc-shim.exe
+.DS_Store
+Thumbs.db

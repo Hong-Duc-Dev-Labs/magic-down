@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="256" height="256">
+  <title>Magic Down</title>
+  <defs>
+    <linearGradient id="tile" x2="0" y2="1">
+      <stop stop-color="#313244"/>
+      <stop offset="1" stop-color="#181825"/>
+    </linearGradient>
+    <linearGradient id="wings" x2="0" y2="1">
+      <stop stop-color="#cdd6f4"/>
+      <stop offset="1" stop-color="#b4befe"/>
+    </linearGradient>
+  </defs>
+  <rect x=".125" y=".125" width="15.75" height="15.75" rx="4" fill="url(#tile)" stroke="#585b70" stroke-width=".25"/>
+  <path fill="url(#wings)" d="M2 12V4a1.25 1.25 0 0 1 2-1l4 3 4-3a1.25 1.25 0 0 1 2 1v8h-2V6.25L8 9.25 4 6.25V12Z"/>
+  <path fill="#94e2d5" d="M7 5.25 8 6l1-.75V10h2l-3 4-3-4h2Z"/>
+</svg>

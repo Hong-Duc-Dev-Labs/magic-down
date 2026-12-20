@@ -1,0 +1,30 @@
+[package]
+build = "../../scripts/windows-icon.rs"
+name = "magicdown-daemon"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+magicdown-protocol = { workspace = true }
+magicdown-core = { workspace = true }
+tokio = { workspace = true }
+axum = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+subtle = { workspace = true }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }
+uuid = { workspace = true }
+rand = { workspace = true }
+hex = { workspace = true }
+tray-icon = { workspace = true }
+winreg = { workspace = true }
+windows-sys = { workspace = true }
+
+[dev-dependencies]
+magicdown-testserver = { path = "../magicdown-testserver" }
+reqwest = { workspace = true, features = ["json"] }
+
+[target.'cfg(windows)'.build-dependencies]
+winresource = "0.1.34"

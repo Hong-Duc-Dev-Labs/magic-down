@@ -1,0 +1,83 @@
+{
+  "manifest_version": 3,
+  "name": "__MSG_extName__",
+  "version": "0.1.0",
+  "description": "__MSG_extDescription__",
+  "default_locale": "en",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAznchjT5tie4i/iEFcwOSfaC0mDEDKw1x4fHT53VWi56skxkc1Dw6qbI4nWWiZ/cLF3ZPl+LoTUcehZqqyAFUhCaarpECsuHgj0BZfUb0XaOs1tdmw4PZq8FLsPgx4NI7Y1MI9XhRQmS/8am4eJk5EUDNZ3Ss+KOBxORwwY5F/4EIPhml9wfVxF+k8Jb5XjGzAhH4oUl8iQv+ryr/+/DBaOf9Gr7WOvp1xEITdkQPLDmaI990TZSK6xNPbFQButOBN2LpT76acjNaHVFhWdUD1fn1KU16SD4vU0tXgBFVsLPiJkSpxExNHbCW4x23pB0k7m1BzTI94pMEOQqnEOojqQIDAQAB",
+  "permissions": [
+    "downloads",
+    "cookies",
+    "storage",
+    "contextMenus",
+    "nativeMessaging",
+    "notifications",
+    "webRequest",
+    "webNavigation"
+  ],
+  "host_permissions": [
+    "http://127.0.0.1/*",
+    "<all_urls>"
+  ],
+  "background": {
+    "service_worker": "background/index.js",
+    "type": "module"
+  },
+  "content_scripts": [
+    {
+      "matches": ["http://*/*", "https://*/*"],
+      "js": ["content/inject-main.js"],
+      "run_at": "document_start",
+      "world": "MAIN"
+    },
+    {
+      "matches": ["http://*/*", "https://*/*"],
+      "js": ["content/video-detector.js"],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": ["http://*/*", "https://*/*"],
+      "js": ["content/capture-toast.js"],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": ["http://*/*", "https://*/*"],
+      "js": ["content/page-collector.js"],
+      "run_at": "document_idle"
+    }
+  ],
+  "commands": {
+    "open-bulk": {
+      "suggested_key": {
+        "default": "Alt+Shift+D"
+      },
+      "description": "__MSG_commandOpenBulk__"
+    }
+  },
+  "icons": {
+    "16": "icons/icon-16.png",
+    "24": "icons/icon-24.png",
+    "32": "icons/icon-32.png",
+    "48": "icons/icon-48.png",
+    "64": "icons/icon-64.png",
+    "96": "icons/icon-96.png",
+    "128": "icons/icon-128.png"
+  },
+  "options_ui": {
+    "page": "options/index.html",
+    "open_in_tab": true
+  },
+  "action": {
+    "default_popup": "popup/index.html",
+    "default_title": "Magic Down",
+    "default_icon": {
+      "16": "icons/icon-16.png",
+      "24": "icons/icon-24.png",
+      "32": "icons/icon-32.png",
+      "48": "icons/icon-48.png",
+      "64": "icons/icon-64.png",
+      "96": "icons/icon-96.png",
+      "128": "icons/icon-128.png"
+    }
+  }
+}

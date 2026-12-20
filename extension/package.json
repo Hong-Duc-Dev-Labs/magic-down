@@ -1,0 +1,19 @@
+{
+  "name": "magicdown-extension",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "npm run build:chrome && npm run build:firefox",
+    "build:chrome": "npm run check && node scripts/build.mjs chrome",
+    "build:firefox": "npm run check && node scripts/build.mjs firefox",
+    "check": "npm run typecheck && npm test",
+    "test": "node --test test/handoff.test.mjs test/capture-notify.test.mjs test/interceptor.test.mjs test/logic.test.mjs test/fixes.test.mjs test/media-observer.test.mjs test/bulk.test.mjs test/content.test.mjs",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@types/chrome": "^0.0.312",
+    "esbuild": "^0.25.2",
+    "typescript": "^5.8.2"
+  }
+}

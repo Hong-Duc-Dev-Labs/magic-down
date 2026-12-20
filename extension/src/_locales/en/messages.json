@@ -1,0 +1,604 @@
+{
+  "extName": {
+    "message": "Magic Down"
+  },
+  "extDescription": {
+    "message": "Fast native Windows download manager with Native Messaging, media sniffing, and real-time sync."
+  },
+  "optionsTitle": {
+    "message": "Magic Down — Extension Options"
+  },
+  "nmhSectionTitle": {
+    "message": "Native Messaging & Connection"
+  },
+  "nmhStatusChecking": {
+    "message": "Checking Native Messaging..."
+  },
+  "nmhStatusConnected": {
+    "message": "Native Messaging connected (daemon awake)"
+  },
+  "nmhStatusOffline": {
+    "message": "Native Messaging unavailable"
+  },
+  "btnTestNmh": {
+    "message": "Test / Wake Daemon"
+  },
+  "filtersSectionTitle": {
+    "message": "Interception & Filter Rules"
+  },
+  "labelAutoIntercept": {
+    "message": "Auto-intercept browser downloads"
+  },
+  "labelVideoOverlay": {
+    "message": "Auto-detect web videos"
+  },
+  "notifCaptureFailed": {
+    "message": "Not captured — Chrome is downloading it instead. Reason: $reason$",
+    "placeholders": {
+      "reason": {
+        "content": "$1"
+      }
+    }
+  },
+  "notifReasonOffline": {
+    "message": "Magic Down is not running"
+  },
+  "btnOpenMagicDown": {
+    "message": "Open Magic Down"
+  },
+  "toastCaptured": {
+    "message": "Captured: $filename$",
+    "placeholders": {
+      "filename": {
+        "content": "$1"
+      }
+    }
+  },
+  "toastCaptureFailed": {
+    "message": "Not captured — Chrome is downloading it instead"
+  },
+  "labelBypassKeys": {
+    "message": "Enable modifier keys (Alt = bypass to browser, Ctrl = force Magic Down)"
+  },
+  "labelMinSizeKb": {
+    "message": "Minimum file size (KB)"
+  },
+  "labelExcludedDomains": {
+    "message": "Excluded domains (one per line or comma-separated)"
+  },
+  "labelExcludedExtensions": {
+    "message": "Excluded file extensions (comma-separated)"
+  },
+  "btnSaveOptions": {
+    "message": "Save Settings"
+  },
+  "savedNotice": {
+    "message": "Settings saved"
+  },
+  "optionsSubtitle": {
+    "message": "Native Messaging Host, Filter Rules & Modifier Shortcuts"
+  },
+  "placeholderExcludedDomains": {
+    "message": "localhost\ninternal.corp.local"
+  },
+  "placeholderExcludedExtensions": {
+    "message": "tmp, part, crdownload"
+  },
+  "nmhDetailConnected": {
+    "message": "Host: com.magicdown.host (zero-copy token active)"
+  },
+  "nmhDetailOffline": {
+    "message": "Run \"Repair Native Messaging\" in Magic Down Settings if browser registration is missing."
+  },
+  "nmhErrorPermission": {
+    "message": "Native Messaging permission or API unavailable"
+  },
+  "nmhErrorTimeout": {
+    "message": "Native Messaging timed out after $ms$ ms",
+    "placeholders": {
+      "ms": {
+        "content": "$1"
+      }
+    }
+  },
+  "nmhErrorNativeHost": {
+    "message": "Native host error"
+  },
+  "nmhErrorDaemonDidNotWake": {
+    "message": "Daemon did not wake"
+  },
+  "nmhErrorMalformedResponse": {
+    "message": "Empty or malformed NMH response"
+  },
+  "nmhErrorDaemonRpc": {
+    "message": "Daemon RPC error"
+  },
+  "daemonErrorMissingToken": {
+    "message": "Missing pairing token"
+  },
+  "daemonErrorInvalidToken": {
+    "message": "Invalid token (HTTP 401)"
+  },
+  "daemonErrorOriginRejected": {
+    "message": "Extension Origin rejected (HTTP 403)"
+  },
+  "daemonErrorHttp": {
+    "message": "Daemon returned HTTP $status$",
+    "placeholders": {
+      "status": {
+        "content": "$1"
+      }
+    }
+  },
+  "daemonErrorUnreachable": {
+    "message": "Cannot reach 127.0.0.1:$port$",
+    "placeholders": {
+      "port": {
+        "content": "$1"
+      }
+    }
+  },
+  "popupConnecting": {
+    "message": "Connecting..."
+  },
+  "popupConnected": {
+    "message": "Connected"
+  },
+  "popupOffline": {
+    "message": "App offline"
+  },
+  "popupOpenApp": {
+    "message": "Open App"
+  },
+  "popupReloadTitle": {
+    "message": "Reload / Update Extension"
+  },
+  "popupReloadAria": {
+    "message": "Reload Extension"
+  },
+  "popupSettingsTitle": {
+    "message": "Connection Settings"
+  },
+  "popupSettingsAria": {
+    "message": "Settings"
+  },
+  "popupAutoIntercept": {
+    "message": "Auto-intercept downloads"
+  },
+  "popupVideoOverlay": {
+    "message": "Auto-detect web videos"
+  },
+  "popupAppConnection": {
+    "message": "App Connection"
+  },
+  "popupConnectionHelp": {
+    "message": "Extension connects automatically when Magic Down is running. Use manual settings only if needed."
+  },
+  "popupAutoConnect": {
+    "message": "Auto-Connect Now"
+  },
+  "popupBridgePort": {
+    "message": "Bridge Port"
+  },
+  "popupManualToken": {
+    "message": "Manual Pairing Token (optional)"
+  },
+  "popupTokenPlaceholder": {
+    "message": "Auto-filled on connect"
+  },
+  "popupSaveToken": {
+    "message": "Save Manual Token"
+  },
+  "popupFilterOptions": {
+    "message": "Filter & NMH Options"
+  },
+  "popupOfflineHelp": {
+    "message": "Magic Down app is not running. Launch Magic Down to connect automatically."
+  },
+  "popupRetry": {
+    "message": "Retry Auto-Connect"
+  },
+  "popupNoDownloads": {
+    "message": "No active downloads yet."
+  },
+  "popupPause": {
+    "message": "Pause"
+  },
+  "popupResume": {
+    "message": "Resume"
+  },
+  "popupCancel": {
+    "message": "Cancel"
+  },
+  "popupAutoConnecting": {
+    "message": "Auto-connecting..."
+  },
+  "popupConnectedMark": {
+    "message": "Connected ✓"
+  },
+  "popupOfflinePair": {
+    "message": "App offline — open Magic Down first"
+  },
+  "popupChecking": {
+    "message": "Checking..."
+  },
+  "popupPairFailed": {
+    "message": "Failed — check port/token"
+  },
+  "popupStatusQueued": {
+    "message": "Queued"
+  },
+  "popupStatusProbing": {
+    "message": "Probing"
+  },
+  "popupStatusDownloading": {
+    "message": "Downloading"
+  },
+  "popupStatusPaused": {
+    "message": "Paused"
+  },
+  "popupStatusMerging": {
+    "message": "Merging"
+  },
+  "popupStatusCompleted": {
+    "message": "Completed"
+  },
+  "popupStatusFailed": {
+    "message": "Failed"
+  },
+  "popupStatusCancelled": {
+    "message": "Cancelled"
+  },
+  "contextMenuDownloadTitle": {
+    "message": "Download with Magic Down"
+  },
+  "notifMenuFailed": {
+    "message": "Could not send to Magic Down. Reason: $reason$",
+    "placeholders": {
+      "reason": {
+        "content": "$1"
+      }
+    }
+  },
+  "toastMenuFailed": {
+    "message": "Could not send to Magic Down"
+  },
+  "daemonErrorMalformedResponse": {
+    "message": "Malformed daemon response"
+  },
+  "daemonErrorTimeout": {
+    "message": "Daemon request timed out"
+  },
+  "daemonErrorOffline": {
+    "message": "Daemon offline"
+  },
+  "daemonErrorUnavailable": {
+    "message": "Daemon unavailable"
+  },
+  "daemonErrorNotPaired": {
+    "message": "Daemon not paired"
+  },
+  "daemonErrorUnexpectedResponse": {
+    "message": "Daemon returned an unexpected response"
+  },
+  "daemonErrorUnreachableShort": {
+    "message": "Daemon unreachable"
+  },
+  "probeErrorOffline": {
+    "message": "Magic Down is not running. Open the Magic Down app."
+  },
+  "probeErrorTimeout": {
+    "message": "Timed out while analyzing the video."
+  },
+  "probeErrorUnreachable": {
+    "message": "Cannot connect to the Magic Down daemon."
+  },
+  "bgDownloadSubmitFailed": {
+    "message": "Could not send the download task (check that Magic Down is running)."
+  },
+  "overlayErrorContextInvalidated": {
+    "message": "Extension was just updated — reload the page (F5) to reconnect."
+  },
+  "overlayErrorContextInvalidatedProbe": {
+    "message": "Extension was just updated — reload the page (F5) to continue."
+  },
+  "overlayErrorToolMissing": {
+    "message": "yt-dlp.exe / ffmpeg.exe not found. Open Magic Down → Settings → Video & streams to download them automatically."
+  },
+  "overlayErrorOffline": {
+    "message": "Magic Down is not running. Open the Magic Down app."
+  },
+  "overlayErrorTimeout": {
+    "message": "Timed out analyzing the video. Please try again."
+  },
+  "overlayErrorGenericProbe": {
+    "message": "Could not analyze this video. Try downloading directly or open Magic Down for details."
+  },
+  "overlayErrorExtensionConnection": {
+    "message": "Extension connection error: $detail$",
+    "placeholders": {
+      "detail": {
+        "content": "$1"
+      }
+    }
+  },
+  "overlayErrorNoResponse": {
+    "message": "no response"
+  },
+  "overlayErrorDownloadContextInvalidated": {
+    "message": "Extension was just updated — reload the page (F5) and try again."
+  },
+  "overlayErrorDownloadRuntime": {
+    "message": "Could not send the download request. Reload the page and try again."
+  },
+  "overlayErrorDaemonOffline": {
+    "message": "Could not send the download task (check that Magic Down is running)."
+  },
+  "overlayErrorToolMissingDownload": {
+    "message": "ffmpeg.exe / yt-dlp.exe is missing for this task. Open Magic Down → Settings → Video & streams to download them automatically."
+  },
+  "overlayErrorForbidden": {
+    "message": "Magic Down rejected this task. Check the URL and network access permissions in the app."
+  },
+  "overlayErrorAddFailed": {
+    "message": "Magic Down could not add the download task. Check the URL or open the app for details."
+  },
+  "overlayErrorDownloadFailed": {
+    "message": "Failed to send download. Open Magic Down for details."
+  },
+  "overlayLabelOriginal": {
+    "message": "Original"
+  },
+  "overlayLabelHlsStream": {
+    "message": "HLS Stream"
+  },
+  "overlayLabelOriginalDirect": {
+    "message": "Original video (Direct)"
+  },
+  "overlayPillLabel": {
+    "message": "Download video"
+  },
+  "overlayHideSite": {
+    "message": "Hide on this site"
+  },
+  "overlayClose": {
+    "message": "Close"
+  },
+  "overlayLoading": {
+    "message": "Analyzing video resolutions…"
+  },
+  "overlayDrmNotice": {
+    "message": "This video stream is protected by DRM and cannot be downloaded."
+  },
+  "overlayDownloadThumbnail": {
+    "message": "Download Thumbnail image ($format$)",
+    "placeholders": {
+      "format": {
+        "content": "$1"
+      }
+    }
+  },
+  "overlayNoThumbnail": {
+    "message": "No Thumbnail available"
+  },
+  "overlayLabelThumbnail": {
+    "message": "thumbnail image"
+  },
+  "overlayMp3Audio": {
+    "message": "MP3 audio"
+  },
+  "overlayVideoResolutions": {
+    "message": "Video resolutions"
+  },
+  "overlayDownloadNow": {
+    "message": "Download now"
+  },
+  "overlayOriginalHtml5Video": {
+    "message": "Original video (HTML5)"
+  },
+  "overlayDownloadDirect": {
+    "message": "Download directly"
+  },
+  "overlayLabelDirectVideo": {
+    "message": "direct video"
+  },
+  "overlayReloadPage": {
+    "message": "↻ Reload page to reconnect"
+  },
+  "overlayBestQuality": {
+    "message": "Best quality"
+  },
+  "overlayLabelBestVideo": {
+    "message": "best quality video"
+  },
+  "overlaySendingDownload": {
+    "message": "Sending download: $label$…",
+    "placeholders": {
+      "label": {
+        "content": "$1"
+      }
+    }
+  },
+  "overlayAddedToMagicDown": {
+    "message": "Added $label$ to Magic Down ✓",
+    "placeholders": {
+      "label": {
+        "content": "$1"
+      }
+    }
+  },
+  "overlayNetworkMedia": {
+    "message": "Network media"
+  },
+  "overlayNetworkStreamHls": {
+    "message": "Network stream (HLS)"
+  },
+  "overlayNetworkStreamDash": {
+    "message": "Network stream (DASH)"
+  },
+  "overlayNetworkStreamVideo": {
+    "message": "Network stream (video)"
+  },
+  "overlayNetworkStreamAudio": {
+    "message": "Network stream (audio)"
+  },
+  "commandOpenBulk": {
+    "message": "Open bulk link picker"
+  },
+  "contextMenuBulkPageTitle": {
+    "message": "Download all links on page with Magic Down"
+  },
+  "contextMenuBulkSelectionTitle": {
+    "message": "Download links in selection…"
+  },
+  "popupBulkPicker": {
+    "message": "Pick multiple links…"
+  },
+  "bulkTitle": {
+    "message": "Bulk link picker"
+  },
+  "bulkClose": {
+    "message": "Close tab"
+  },
+  "bulkModeAll": {
+    "message": "Whole page"
+  },
+  "bulkModeSelection": {
+    "message": "Selection"
+  },
+  "bulkSearchPlaceholder": {
+    "message": "Filter text, * and ? wildcards, or /regex/flags"
+  },
+  "bulkChipAll": {
+    "message": "All"
+  },
+  "bulkChipLinks": {
+    "message": "Links"
+  },
+  "bulkChipMedia": {
+    "message": "Media"
+  },
+  "bulkChipImages": {
+    "message": "Images"
+  },
+  "bulkChipVideos": {
+    "message": "Videos"
+  },
+  "bulkChipAudio": {
+    "message": "Audio"
+  },
+  "bulkChipDocuments": {
+    "message": "Documents"
+  },
+  "bulkChipArchives": {
+    "message": "Archives"
+  },
+  "bulkChipOther": {
+    "message": "Other"
+  },
+  "bulkCounter": {
+    "message": "$selected$ selected / $shown$ shown",
+    "placeholders": {
+      "selected": {
+        "content": "$1"
+      },
+      "shown": {
+        "content": "$2"
+      }
+    }
+  },
+  "bulkSelectAll": {
+    "message": "Select all shown"
+  },
+  "bulkClearSelection": {
+    "message": "Clear"
+  },
+  "bulkDownloadBtn": {
+    "message": "Download ($count$)",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "bulkCopyBtn": {
+    "message": "Copy links ($count$)",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "bulkLoading": {
+    "message": "Scanning page…"
+  },
+  "bulkEmpty": {
+    "message": "No items match the current filter."
+  },
+  "bulkEmptySelection": {
+    "message": "Select text on the page, then open this picker again."
+  },
+  "bulkNoLinksInSelection": {
+    "message": "No links found in the selected text."
+  },
+  "bulkInvalidRegex": {
+    "message": "Invalid regular expression"
+  },
+  "bulkErrorPageUnreachable": {
+    "message": "Cannot read this page (browser internal pages and stores are restricted)."
+  },
+  "bulkErrorNoItems": {
+    "message": "No links selected."
+  },
+  "bulkErrorTooMany": {
+    "message": "Only the first 500 items can be sent at once."
+  },
+  "bulkErrorDaemon": {
+    "message": "Magic Down is not reachable. Open the app and try again."
+  },
+  "bulkSendFailed": {
+    "message": "Could not send downloads: $reason$",
+    "placeholders": {
+      "reason": {
+        "content": "$1"
+      }
+    }
+  },
+  "bulkResultSummary": {
+    "message": "Sent $ok$ ok, $awaiting$ awaiting confirmation, $failed$ failed",
+    "placeholders": {
+      "ok": {
+        "content": "$1"
+      },
+      "awaiting": {
+        "content": "$2"
+      },
+      "failed": {
+        "content": "$3"
+      }
+    }
+  },
+  "bulkCopied": {
+    "message": "Copied $count$ links to clipboard",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "bulkCopyFailed": {
+    "message": "Could not copy links"
+  },
+  "bulkSending": {
+    "message": "Sending…"
+  },
+  "bulkTruncated": {
+    "message": "Page has more than 3000 items; only the first 3000 are shown."
+  },
+  "bulkErrorForbidden": {
+    "message": "Only extension pages can use bulk actions."
+  },
+  "bulkAwaitingConfirmation": {
+    "message": "Needs confirmation in Magic Down"
+  }
+}

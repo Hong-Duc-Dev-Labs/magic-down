@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <link rel="icon" href="../icons/icon-32.png" />
+    <title data-i18n="extName"></title>
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <header class="header">
+      <div class="brand">
+        <img class="brand-mark" src="../icons/icon-96.png" alt="" />
+        <div class="brand-text">
+          <h1 data-i18n="extName"></h1>
+          <span class="status-pill" id="status-pill">
+            <span class="dot" id="status-dot"></span>
+            <span id="status-label" data-i18n="popupConnecting"></span>
+          </span>
+        </div>
+      </div>
+      <div class="header-actions">
+        <button id="btn-open-ui" class="btn primary" data-i18n="popupOpenApp"></button>
+        <button id="btn-update-ext" class="btn icon-only" data-i18n-title="popupReloadTitle" data-i18n-aria="popupReloadAria">
+          <svg viewBox="0 0 16 16" width="14" height="14" fill="currentColor">
+            <path d="M13.65 2.35a8 8 0 1 0 2.13 7.36.75.75 0 0 0-1.47-.3 6.5 6.5 0 1 1-1.72-5.99L10.75 5.25H15V1l-1.35 1.35Z" />
+          </svg>
+        </button>
+        <button id="btn-settings" class="btn icon-only" data-i18n-title="popupSettingsTitle" data-i18n-aria="popupSettingsAria">
+          <svg viewBox="0 0 16 16" width="14" height="14" fill="currentColor">
+            <path d="M9.4 1.05c-.9-.14-1.9-.14-2.8 0l-.36 1.72a5.5 5.5 0 0 0-1.28.74l-1.66-.55a7.2 7.2 0 0 0-1.4 2.42l1.3 1.18a5.6 5.6 0 0 0 0 1.48l-1.3 1.18c.32.89.8 1.71 1.4 2.42l1.66-.55c.4.3.83.55 1.28.74l.36 1.72c.9.14 1.9.14 2.8 0l.36-1.72c.45-.19.88-.44 1.28-.74l1.66.55c.6-.71 1.08-1.53 1.4-2.42l-1.3-1.18c.06-.49.06-.99 0-1.48l1.3-1.18a7.2 7.2 0 0 0-1.4-2.42l-1.66.55a5.5 5.5 0 0 0-1.28-.74L9.4 1.05ZM8 10.25a2.25 2.25 0 1 1 0-4.5 2.25 2.25 0 0 1 0 4.5Z" />
+          </svg>
+        </button>
+      </div>
+    </header>
+
+    <section class="toggles-card">
+      <div class="toggle-row">
+        <label class="toggle-left" for="chk-intercept">
+          <span class="switch">
+            <input type="checkbox" id="chk-intercept" checked />
+            <span class="slider"></span>
+          </span>
+          <span data-i18n="popupAutoIntercept"></span>
+        </label>
+        <span id="global-speed" class="speed-badge"></span>
+      </div>
+      <div class="toggle-row">
+        <label class="toggle-left" for="chk-video-overlay">
+          <span class="switch">
+            <input type="checkbox" id="chk-video-overlay" checked />
+            <span class="slider"></span>
+          </span>
+          <span data-i18n="popupVideoOverlay"></span>
+        </label>
+      </div>
+    </section>
+
+    <button id="btn-open-bulk" class="btn bulk-link" type="button">
+      <svg viewBox="0 0 16 16" width="13" height="13" fill="currentColor" aria-hidden="true">
+        <path d="M3 2.5a1 1 0 0 1 1-1h8a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-11Zm1.5 1v9h7v-9h-7Zm2 1.5h3a.75.75 0 0 1 0 1.5h-3a.75.75 0 0 1 0-1.5Zm0 3h3a.75.75 0 0 1 0 1.5h-3a.75.75 0 0 1 0-1.5Zm0 3h1.5a.75.75 0 0 1 0 1.5h-1.5a.75.75 0 0 1 0-1.5Z" />
+      </svg>
+      <span data-i18n="popupBulkPicker"></span>
+    </button>
+
+    <main id="view-downloads" class="list"></main>
+
+    <section id="view-settings" class="settings hidden">
+      <div class="settings-card">
+        <h2 data-i18n="popupAppConnection"></h2>
+        <div class="muted">
+          <span data-i18n="popupConnectionHelp"></span>
+        </div>
+        <div class="settings-actions">
+          <button id="btn-auto-pair" class="btn primary" data-i18n="popupAutoConnect"></button>
+          <span id="pairing-status" class="muted"></span>
+        </div>
+        <label class="field">
+          <span data-i18n="popupBridgePort"></span>
+          <input id="inp-port" type="number" min="1024" max="65535" value="41920" />
+        </label>
+        <label class="field">
+          <span data-i18n="popupManualToken"></span>
+          <input id="inp-token" type="password" data-i18n-placeholder="popupTokenPlaceholder" />
+        </label>
+        <div class="settings-actions">
+          <button id="btn-save-pairing" class="btn" data-i18n="popupSaveToken"></button>
+          <button id="btn-open-options" class="btn" data-i18n="popupFilterOptions"></button>
+        </div>
+      </div>
+    </section>
+
+    <script type="module" src="./popup.js"></script>
+  </body>
+</html>

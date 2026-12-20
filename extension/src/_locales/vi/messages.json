@@ -1,0 +1,604 @@
+{
+  "extName": {
+    "message": "Magic Down"
+  },
+  "extDescription": {
+    "message": "Trình quản lý tải xuống Windows siêu nhanh với Native Messaging, bắt video và đồng bộ thời gian thực."
+  },
+  "optionsTitle": {
+    "message": "Magic Down — Tùy chọn tiện ích"
+  },
+  "nmhSectionTitle": {
+    "message": "Native Messaging & Kết nối"
+  },
+  "nmhStatusChecking": {
+    "message": "Đang kiểm tra Native Messaging..."
+  },
+  "nmhStatusConnected": {
+    "message": "Native Messaging đã kết nối (daemon đang chạy)"
+  },
+  "nmhStatusOffline": {
+    "message": "Không kết nối được Native Messaging"
+  },
+  "btnTestNmh": {
+    "message": "Kiểm tra / Đánh thức Daemon"
+  },
+  "filtersSectionTitle": {
+    "message": "Quy tắc bắt link & Bộ lọc"
+  },
+  "labelAutoIntercept": {
+    "message": "Tự động bắt file tải từ trình duyệt"
+  },
+  "labelVideoOverlay": {
+    "message": "Tự động phát hiện video trên web"
+  },
+  "notifCaptureFailed": {
+    "message": "Không bắt được — Chrome sẽ tự tải file này. Lý do: $reason$",
+    "placeholders": {
+      "reason": {
+        "content": "$1"
+      }
+    }
+  },
+  "notifReasonOffline": {
+    "message": "Magic Down đang không chạy"
+  },
+  "btnOpenMagicDown": {
+    "message": "Mở Magic Down"
+  },
+  "toastCaptured": {
+    "message": "Đã bắt: $filename$",
+    "placeholders": {
+      "filename": {
+        "content": "$1"
+      }
+    }
+  },
+  "toastCaptureFailed": {
+    "message": "Không bắt được — Chrome đang tải tiếp"
+  },
+  "labelBypassKeys": {
+    "message": "Bật phím tắt (giữ Alt = trình duyệt tự tải, giữ Ctrl = ép tải bằng Magic Down)"
+  },
+  "labelMinSizeKb": {
+    "message": "Kích thước file tối thiểu (KB)"
+  },
+  "labelExcludedDomains": {
+    "message": "Tên miền loại trừ (mỗi dòng hoặc cách nhau bằng dấu phẩy)"
+  },
+  "labelExcludedExtensions": {
+    "message": "Đuôi file loại trừ (cách nhau bằng dấu phẩy)"
+  },
+  "btnSaveOptions": {
+    "message": "Lưu cài đặt"
+  },
+  "savedNotice": {
+    "message": "Đã lưu cài đặt"
+  },
+  "optionsSubtitle": {
+    "message": "Native Messaging, Bộ lọc và Phím tắt"
+  },
+  "placeholderExcludedDomains": {
+    "message": "localhost\ninternal.corp.local"
+  },
+  "placeholderExcludedExtensions": {
+    "message": "tmp, part, crdownload"
+  },
+  "nmhDetailConnected": {
+    "message": "Host: com.magicdown.host (đã bật token zero-copy)"
+  },
+  "nmhDetailOffline": {
+    "message": "Chạy \"Sửa Native Messaging\" trong Cài đặt Magic Down nếu thiếu đăng ký trình duyệt."
+  },
+  "nmhErrorPermission": {
+    "message": "Quyền hoặc API Native Messaging không khả dụng"
+  },
+  "nmhErrorTimeout": {
+    "message": "Native Messaging quá thời gian sau $ms$ ms",
+    "placeholders": {
+      "ms": {
+        "content": "$1"
+      }
+    }
+  },
+  "nmhErrorNativeHost": {
+    "message": "Lỗi native host"
+  },
+  "nmhErrorDaemonDidNotWake": {
+    "message": "Daemon không thức dậy"
+  },
+  "nmhErrorMalformedResponse": {
+    "message": "Phản hồi NMH trống hoặc sai định dạng"
+  },
+  "nmhErrorDaemonRpc": {
+    "message": "Lỗi RPC của daemon"
+  },
+  "daemonErrorMissingToken": {
+    "message": "Thiếu token ghép nối"
+  },
+  "daemonErrorInvalidToken": {
+    "message": "Token không hợp lệ (HTTP 401)"
+  },
+  "daemonErrorOriginRejected": {
+    "message": "Origin của tiện ích bị từ chối (HTTP 403)"
+  },
+  "daemonErrorHttp": {
+    "message": "Daemon trả về HTTP $status$",
+    "placeholders": {
+      "status": {
+        "content": "$1"
+      }
+    }
+  },
+  "daemonErrorUnreachable": {
+    "message": "Không thể kết nối tới 127.0.0.1:$port$",
+    "placeholders": {
+      "port": {
+        "content": "$1"
+      }
+    }
+  },
+  "popupConnecting": {
+    "message": "Đang kết nối..."
+  },
+  "popupConnected": {
+    "message": "Đã kết nối"
+  },
+  "popupOffline": {
+    "message": "Ứng dụng ngoại tuyến"
+  },
+  "popupOpenApp": {
+    "message": "Mở ứng dụng"
+  },
+  "popupReloadTitle": {
+    "message": "Tải lại / Cập nhật tiện ích"
+  },
+  "popupReloadAria": {
+    "message": "Tải lại tiện ích"
+  },
+  "popupSettingsTitle": {
+    "message": "Cài đặt kết nối"
+  },
+  "popupSettingsAria": {
+    "message": "Cài đặt"
+  },
+  "popupAutoIntercept": {
+    "message": "Tự động bắt file tải xuống"
+  },
+  "popupVideoOverlay": {
+    "message": "Tự động phát hiện video web"
+  },
+  "popupAppConnection": {
+    "message": "Kết nối ứng dụng"
+  },
+  "popupConnectionHelp": {
+    "message": "Tiện ích tự kết nối khi Magic Down đang chạy. Chỉ dùng cài đặt thủ công khi cần."
+  },
+  "popupAutoConnect": {
+    "message": "Tự kết nối ngay"
+  },
+  "popupBridgePort": {
+    "message": "Cổng Bridge"
+  },
+  "popupManualToken": {
+    "message": "Token ghép nối thủ công (không bắt buộc)"
+  },
+  "popupTokenPlaceholder": {
+    "message": "Tự điền khi kết nối"
+  },
+  "popupSaveToken": {
+    "message": "Lưu token thủ công"
+  },
+  "popupFilterOptions": {
+    "message": "Tùy chọn bộ lọc & NMH"
+  },
+  "popupOfflineHelp": {
+    "message": "Magic Down chưa chạy. Mở Magic Down để tự động kết nối."
+  },
+  "popupRetry": {
+    "message": "Thử tự kết nối lại"
+  },
+  "popupNoDownloads": {
+    "message": "Chưa có lượt tải đang hoạt động."
+  },
+  "popupPause": {
+    "message": "Tạm dừng"
+  },
+  "popupResume": {
+    "message": "Tiếp tục"
+  },
+  "popupCancel": {
+    "message": "Hủy"
+  },
+  "popupAutoConnecting": {
+    "message": "Đang tự kết nối..."
+  },
+  "popupConnectedMark": {
+    "message": "Đã kết nối ✓"
+  },
+  "popupOfflinePair": {
+    "message": "Ứng dụng ngoại tuyến — hãy mở Magic Down trước"
+  },
+  "popupChecking": {
+    "message": "Đang kiểm tra..."
+  },
+  "popupPairFailed": {
+    "message": "Thất bại — kiểm tra cổng/token"
+  },
+  "popupStatusQueued": {
+    "message": "Đang chờ"
+  },
+  "popupStatusProbing": {
+    "message": "Đang kiểm tra nguồn"
+  },
+  "popupStatusDownloading": {
+    "message": "Đang tải"
+  },
+  "popupStatusPaused": {
+    "message": "Tạm dừng"
+  },
+  "popupStatusMerging": {
+    "message": "Đang ghép file"
+  },
+  "popupStatusCompleted": {
+    "message": "Hoàn tất"
+  },
+  "popupStatusFailed": {
+    "message": "Thất bại"
+  },
+  "popupStatusCancelled": {
+    "message": "Đã hủy"
+  },
+  "contextMenuDownloadTitle": {
+    "message": "Tải bằng Magic Down"
+  },
+  "notifMenuFailed": {
+    "message": "Không thể gửi tới Magic Down. Lý do: $reason$",
+    "placeholders": {
+      "reason": {
+        "content": "$1"
+      }
+    }
+  },
+  "toastMenuFailed": {
+    "message": "Không thể gửi tới Magic Down"
+  },
+  "daemonErrorMalformedResponse": {
+    "message": "Phản hồi daemon không hợp lệ"
+  },
+  "daemonErrorTimeout": {
+    "message": "Yêu cầu tới daemon quá thời gian"
+  },
+  "daemonErrorOffline": {
+    "message": "Daemon đang ngoại tuyến"
+  },
+  "daemonErrorUnavailable": {
+    "message": "Daemon không khả dụng"
+  },
+  "daemonErrorNotPaired": {
+    "message": "Daemon chưa được ghép nối"
+  },
+  "daemonErrorUnexpectedResponse": {
+    "message": "Daemon trả về phản hồi không mong đợi"
+  },
+  "daemonErrorUnreachableShort": {
+    "message": "Không thể kết nối tới daemon"
+  },
+  "probeErrorOffline": {
+    "message": "Không tìm thấy Magic Down đang chạy. Hãy mở app Magic Down."
+  },
+  "probeErrorTimeout": {
+    "message": "Quá thời gian phân tích video (timeout)."
+  },
+  "probeErrorUnreachable": {
+    "message": "Không kết nối được Magic Down daemon."
+  },
+  "bgDownloadSubmitFailed": {
+    "message": "Không gửi được tác vụ tải (kiểm tra Magic Down đang chạy)."
+  },
+  "overlayErrorContextInvalidated": {
+    "message": "Extension vừa được cập nhật — hãy tải lại trang (F5) để kết nối lại."
+  },
+  "overlayErrorContextInvalidatedProbe": {
+    "message": "Extension vừa được cập nhật — hãy tải lại trang (F5) để tiếp tục."
+  },
+  "overlayErrorToolMissing": {
+    "message": "Chưa tìm thấy yt-dlp.exe / ffmpeg.exe. Mở Magic Down → Settings → Video & streams để tải tự động."
+  },
+  "overlayErrorOffline": {
+    "message": "Không tìm thấy Magic Down đang chạy. Hãy mở ứng dụng Magic Down."
+  },
+  "overlayErrorTimeout": {
+    "message": "Quá thời gian phân tích video. Hãy thử lại."
+  },
+  "overlayErrorGenericProbe": {
+    "message": "Không thể phân tích video này. Hãy thử tải trực tiếp hoặc mở Magic Down để xem chi tiết."
+  },
+  "overlayErrorExtensionConnection": {
+    "message": "Lỗi kết nối extension: $detail$",
+    "placeholders": {
+      "detail": {
+        "content": "$1"
+      }
+    }
+  },
+  "overlayErrorNoResponse": {
+    "message": "không có phản hồi"
+  },
+  "overlayErrorDownloadContextInvalidated": {
+    "message": "Extension vừa được cập nhật — hãy tải lại trang (F5) rồi thử lại."
+  },
+  "overlayErrorDownloadRuntime": {
+    "message": "Không thể gửi yêu cầu tải. Hãy tải lại trang và thử lại."
+  },
+  "overlayErrorDaemonOffline": {
+    "message": "Không gửi được tác vụ tải (kiểm tra Magic Down đang chạy)."
+  },
+  "overlayErrorToolMissingDownload": {
+    "message": "Thiếu ffmpeg.exe/yt-dlp.exe cho tác vụ này. Mở Magic Down → Settings → Video & streams để tải tự động."
+  },
+  "overlayErrorForbidden": {
+    "message": "Magic Down từ chối tác vụ này. Kiểm tra URL và quyền truy cập mạng trong ứng dụng."
+  },
+  "overlayErrorAddFailed": {
+    "message": "Magic Down không thể thêm tác vụ tải. Kiểm tra URL hoặc mở ứng dụng để xem chi tiết."
+  },
+  "overlayErrorDownloadFailed": {
+    "message": "Gửi tải thất bại. Mở Magic Down để xem chi tiết."
+  },
+  "overlayLabelOriginal": {
+    "message": "Gốc"
+  },
+  "overlayLabelHlsStream": {
+    "message": "Luồng HLS"
+  },
+  "overlayLabelOriginalDirect": {
+    "message": "Video gốc (Direct)"
+  },
+  "overlayPillLabel": {
+    "message": "Tải video"
+  },
+  "overlayHideSite": {
+    "message": "Ẩn trang này"
+  },
+  "overlayClose": {
+    "message": "Đóng"
+  },
+  "overlayLoading": {
+    "message": "Đang phân tích các độ phân giải video…"
+  },
+  "overlayDrmNotice": {
+    "message": "Luồng video này được bảo vệ bản quyền (DRM) nên không thể tải xuống."
+  },
+  "overlayDownloadThumbnail": {
+    "message": "Tải ảnh Thumbnail ($format$)",
+    "placeholders": {
+      "format": {
+        "content": "$1"
+      }
+    }
+  },
+  "overlayNoThumbnail": {
+    "message": "Không có ảnh Thumbnail"
+  },
+  "overlayLabelThumbnail": {
+    "message": "ảnh thumbnail"
+  },
+  "overlayMp3Audio": {
+    "message": "Âm thanh MP3"
+  },
+  "overlayVideoResolutions": {
+    "message": "Độ phân giải Video"
+  },
+  "overlayDownloadNow": {
+    "message": "Tải ngay"
+  },
+  "overlayOriginalHtml5Video": {
+    "message": "Video gốc (HTML5)"
+  },
+  "overlayDownloadDirect": {
+    "message": "Tải trực tiếp"
+  },
+  "overlayLabelDirectVideo": {
+    "message": "video trực tiếp"
+  },
+  "overlayReloadPage": {
+    "message": "↻ Tải lại trang để kết nối lại"
+  },
+  "overlayBestQuality": {
+    "message": "Chất lượng tốt nhất"
+  },
+  "overlayLabelBestVideo": {
+    "message": "video chất lượng tốt nhất"
+  },
+  "overlaySendingDownload": {
+    "message": "Đang gửi tải $label$…",
+    "placeholders": {
+      "label": {
+        "content": "$1"
+      }
+    }
+  },
+  "overlayAddedToMagicDown": {
+    "message": "Đã thêm $label$ vào Magic Down ✓",
+    "placeholders": {
+      "label": {
+        "content": "$1"
+      }
+    }
+  },
+  "overlayNetworkMedia": {
+    "message": "Media từ mạng"
+  },
+  "overlayNetworkStreamHls": {
+    "message": "Luồng mạng (HLS)"
+  },
+  "overlayNetworkStreamDash": {
+    "message": "Luồng mạng (DASH)"
+  },
+  "overlayNetworkStreamVideo": {
+    "message": "Luồng mạng (video)"
+  },
+  "overlayNetworkStreamAudio": {
+    "message": "Luồng mạng (audio)"
+  },
+  "commandOpenBulk": {
+    "message": "Mở trình chọn nhiều liên kết"
+  },
+  "contextMenuBulkPageTitle": {
+    "message": "Tải tất cả liên kết trên trang bằng Magic Down"
+  },
+  "contextMenuBulkSelectionTitle": {
+    "message": "Tải liên kết trong vùng chọn…"
+  },
+  "popupBulkPicker": {
+    "message": "Chọn nhiều liên kết…"
+  },
+  "bulkTitle": {
+    "message": "Chọn nhiều liên kết"
+  },
+  "bulkClose": {
+    "message": "Đóng thẻ"
+  },
+  "bulkModeAll": {
+    "message": "Toàn trang"
+  },
+  "bulkModeSelection": {
+    "message": "Vùng chọn"
+  },
+  "bulkSearchPlaceholder": {
+    "message": "Lọc văn bản, ký tự đại diện * và ?, hoặc /regex/flags"
+  },
+  "bulkChipAll": {
+    "message": "Tất cả"
+  },
+  "bulkChipLinks": {
+    "message": "Liên kết"
+  },
+  "bulkChipMedia": {
+    "message": "Media"
+  },
+  "bulkChipImages": {
+    "message": "Ảnh"
+  },
+  "bulkChipVideos": {
+    "message": "Video"
+  },
+  "bulkChipAudio": {
+    "message": "Âm thanh"
+  },
+  "bulkChipDocuments": {
+    "message": "Tài liệu"
+  },
+  "bulkChipArchives": {
+    "message": "Nén"
+  },
+  "bulkChipOther": {
+    "message": "Khác"
+  },
+  "bulkCounter": {
+    "message": "$selected$ mục đã chọn / $shown$ hiển thị",
+    "placeholders": {
+      "selected": {
+        "content": "$1"
+      },
+      "shown": {
+        "content": "$2"
+      }
+    }
+  },
+  "bulkSelectAll": {
+    "message": "Chọn tất cả đang hiển thị"
+  },
+  "bulkClearSelection": {
+    "message": "Bỏ chọn"
+  },
+  "bulkDownloadBtn": {
+    "message": "Tải xuống ($count$)",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "bulkCopyBtn": {
+    "message": "Sao chép liên kết ($count$)",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "bulkLoading": {
+    "message": "Đang quét trang…"
+  },
+  "bulkEmpty": {
+    "message": "Không có mục nào khớp bộ lọc."
+  },
+  "bulkEmptySelection": {
+    "message": "Hãy bôi chọn văn bản trên trang rồi mở lại trình chọn."
+  },
+  "bulkNoLinksInSelection": {
+    "message": "Không tìm thấy liên kết trong vùng chọn."
+  },
+  "bulkInvalidRegex": {
+    "message": "Biểu thức chính quy không hợp lệ"
+  },
+  "bulkErrorPageUnreachable": {
+    "message": "Không thể đọc trang này (trang nội bộ trình duyệt và cửa hàng ứng dụng bị hạn chế)."
+  },
+  "bulkErrorNoItems": {
+    "message": "Chưa chọn liên kết nào."
+  },
+  "bulkErrorTooMany": {
+    "message": "Chỉ có thể gửi tối đa 500 mục mỗi lần."
+  },
+  "bulkErrorDaemon": {
+    "message": "Không kết nối được Magic Down. Hãy mở ứng dụng và thử lại."
+  },
+  "bulkSendFailed": {
+    "message": "Không thể gửi tải xuống: $reason$",
+    "placeholders": {
+      "reason": {
+        "content": "$1"
+      }
+    }
+  },
+  "bulkResultSummary": {
+    "message": "Đã gửi $ok$ thành công, $awaiting$ chờ xác nhận, $failed$ lỗi",
+    "placeholders": {
+      "ok": {
+        "content": "$1"
+      },
+      "awaiting": {
+        "content": "$2"
+      },
+      "failed": {
+        "content": "$3"
+      }
+    }
+  },
+  "bulkCopied": {
+    "message": "Đã sao chép $count$ liên kết vào bộ nhớ tạm",
+    "placeholders": {
+      "count": {
+        "content": "$1"
+      }
+    }
+  },
+  "bulkCopyFailed": {
+    "message": "Không thể sao chép liên kết"
+  },
+  "bulkSending": {
+    "message": "Đang gửi…"
+  },
+  "bulkTruncated": {
+    "message": "Trang có hơn 3000 mục; chỉ hiển thị 3000 mục đầu tiên."
+  },
+  "bulkErrorForbidden": {
+    "message": "Chỉ trang mở rộng mới có thể dùng thao tác hàng loạt."
+  },
+  "bulkAwaitingConfirmation": {
+    "message": "Cần xác nhận trong Magic Down"
+  }
+}

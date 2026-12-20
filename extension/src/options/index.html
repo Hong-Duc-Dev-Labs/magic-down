@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <link rel="icon" href="../icons/icon-32.png" />
+    <title data-i18n="optionsTitle"></title>
+    <link rel="stylesheet" href="./options.css" />
+  </head>
+  <body>
+    <main class="container">
+      <header class="page-header">
+        <div class="brand">
+          <img class="brand-mark" src="../icons/icon-96.png" alt="" />
+          <div>
+            <h1 id="page-title" data-i18n="optionsTitle"></h1>
+            <p class="subtitle" data-i18n="optionsSubtitle"></p>
+          </div>
+        </div>
+      </header>
+
+      <section class="card">
+        <h2 id="nmh-title" data-i18n="nmhSectionTitle"></h2>
+        <div class="nmh-row">
+          <div class="nmh-status-pill" id="nmh-pill">
+            <span class="dot" id="nmh-dot"></span>
+            <span id="nmh-status-text" data-i18n="nmhStatusChecking"></span>
+          </div>
+          <button id="btn-test-nmh" class="btn primary" type="button" data-i18n="btnTestNmh"></button>
+        </div>
+        <p id="nmh-detail" class="muted"></p>
+      </section>
+
+      <section class="card">
+        <h2 id="filters-title" data-i18n="filtersSectionTitle"></h2>
+
+        <label class="checkbox-row">
+          <input type="checkbox" id="chk-intercept" />
+          <span id="lbl-intercept" data-i18n="labelAutoIntercept"></span>
+        </label>
+
+        <label class="checkbox-row">
+          <input type="checkbox" id="chk-video-overlay" />
+          <span id="lbl-video-overlay" data-i18n="labelVideoOverlay"></span>
+        </label>
+
+        <label class="checkbox-row">
+          <input type="checkbox" id="chk-bypass-keys" />
+          <span id="lbl-bypass-keys" data-i18n="labelBypassKeys"></span>
+        </label>
+
+        <label class="field">
+          <span id="lbl-min-size" data-i18n="labelMinSizeKb"></span>
+          <input id="inp-min-size-kb" type="number" min="0" step="64" value="1024" />
+        </label>
+
+        <label class="field">
+          <span id="lbl-excluded-domains" data-i18n="labelExcludedDomains"></span>
+          <textarea
+            id="inp-excluded-domains"
+            rows="4"
+            data-i18n-placeholder="placeholderExcludedDomains"
+          ></textarea>
+        </label>
+
+        <label class="field">
+          <span id="lbl-excluded-extensions" data-i18n="labelExcludedExtensions"></span>
+          <input
+            id="inp-excluded-extensions"
+            type="text"
+            data-i18n-placeholder="placeholderExcludedExtensions"
+          />
+        </label>
+
+        <div class="actions">
+          <button id="btn-save" class="btn primary" type="button" data-i18n="btnSaveOptions"></button>
+          <span id="save-status" class="save-status"></span>
+        </div>
+      </section>
+    </main>
+
+    <script type="module" src="./options.js"></script>
+  </body>
+</html>

@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; img-src * data: blob:; style-src 'self'; script-src 'self'"
+    />
+    <link rel="icon" href="../icons/icon-32.png" />
+    <title data-i18n="bulkTitle"></title>
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <header class="bulk-header">
+      <div class="brand">
+        <img class="brand-mark" src="../icons/icon-96.png" alt="" />
+        <div class="brand-text">
+          <h1 data-i18n="bulkTitle"></h1>
+          <div class="page-meta">
+            <span id="page-title" class="page-title"></span>
+            <span id="page-url" class="page-url"></span>
+          </div>
+        </div>
+      </div>
+      <div class="header-actions">
+        <span id="mode-chip" class="mode-chip"></span>
+        <button
+          id="btn-close"
+          class="btn icon-only"
+          type="button"
+          data-i18n-title="bulkClose"
+          data-i18n-aria="bulkClose"
+        >
+          <svg viewBox="0 0 16 16" width="14" height="14" fill="currentColor">
+            <path d="M3.72 3.72a.75.75 0 0 1 1.06 0L8 6.94l3.22-3.22a.75.75 0 1 1 1.06 1.06L9.06 8l3.22 3.22a.75.75 0 1 1-1.06 1.06L8 9.06l-3.22 3.22a.75.75 0 0 1-1.06-1.06L6.94 8 3.72 4.78a.75.75 0 0 1 0-1.06Z" />
+          </svg>
+        </button>
+      </div>
+    </header>
+
+    <section class="toolbar">
+      <div class="search-row">
+        <div class="search-wrap">
+          <svg class="search-icon" viewBox="0 0 16 16" width="14" height="14" fill="currentColor" aria-hidden="true">
+            <path d="M7 2a5 5 0 1 0 3.1 8.9l3.2 3.2a.75.75 0 1 0 1.06-1.06l-3.2-3.2A5 5 0 0 0 7 2Zm0 1.5a3.5 3.5 0 1 1 0 7 3.5 3.5 0 0 1 0-7Z" />
+          </svg>
+          <input
+            id="search-input"
+            type="text"
+            autocomplete="off"
+            spellcheck="false"
+            data-i18n-placeholder="bulkSearchPlaceholder"
+          />
+        </div>
+      </div>
+      <div id="search-error" class="inline-error hidden" role="alert"></div>
+      <div id="chips" class="chips" role="tablist">
+        <button class="chip" type="button" role="tab" data-chip="all" data-i18n="bulkChipAll"></button>
+        <button class="chip" type="button" role="tab" data-chip="link" data-i18n="bulkChipLinks"></button>
+        <button class="chip" type="button" role="tab" data-chip="media" data-i18n="bulkChipMedia"></button>
+        <button class="chip" type="button" role="tab" data-chip="image" data-i18n="bulkChipImages"></button>
+        <button class="chip" type="button" role="tab" data-chip="video" data-i18n="bulkChipVideos"></button>
+        <button class="chip" type="button" role="tab" data-chip="audio" data-i18n="bulkChipAudio"></button>
+        <button class="chip" type="button" role="tab" data-chip="document" data-i18n="bulkChipDocuments"></button>
+        <button class="chip" type="button" role="tab" data-chip="archive" data-i18n="bulkChipArchives"></button>
+        <button class="chip" type="button" role="tab" data-chip="other" data-i18n="bulkChipOther"></button>
+      </div>
+      <div class="toolbar-row">
+        <span id="counter" class="counter"></span>
+        <div class="toolbar-actions">
+          <button id="btn-select-all" class="btn small" type="button" data-i18n="bulkSelectAll"></button>
+          <button id="btn-clear" class="btn small" type="button" data-i18n="bulkClearSelection"></button>
+        </div>
+      </div>
+    </section>
+
+    <main id="list-shell" class="list-shell">
+      <div id="list-empty" class="empty">
+        <div id="empty-text"></div>
+      </div>
+      <div id="list-top" class="spacer"></div>
+      <div id="list-rows" class="rows" role="list"></div>
+      <div id="list-bottom" class="spacer"></div>
+    </main>
+
+    <footer class="bulk-footer">
+      <div id="status" class="status" role="status" aria-live="polite"></div>
+      <div class="footer-actions">
+        <button id="btn-copy" class="btn" type="button"></button>
+        <button id="btn-download" class="btn primary" type="button"></button>
+      </div>
+    </footer>
+
+    <script type="module" src="./bulk.js"></script>
+  </body>
+</html>
